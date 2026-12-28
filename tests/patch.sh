@@ -41,7 +41,16 @@ class Base extends InputMethodService {
 }
 public class LatinIME extends Base {}
 JAVA
-javac --release 8 -Xlint:-options -cp "$android" -d classes LatinIME.java
+cat > LatinAppStub.java <<'JAVA'
+public class LatinAppStub {
+    public void checkSelf() {
+        if (!java.util.Arrays.equals("a".getBytes(), "b".getBytes())) {
+            throw new IllegalStateException("APK is signed by unrecognized certificates: test");
+        }
+    }
+}
+JAVA
+javac --release 8 -Xlint:-options -cp "$android" -d classes LatinIME.java LatinAppStub.java
 jar cf ime.jar -C classes .
 "$bt/d8" --min-api 28 --lib "$android" --output dex ime.jar
 "$bt/aapt2" compile --dir res -o resources.zip
@@ -54,8 +63,13 @@ unzip -q patched.apk 'classes*.dex'
 python3 - <<'PY'
 from pathlib import Path
 lines = Path('disassembly.txt').read_text().splitlines()
-for method in ['show', 'hide', 'onStartInput', 'onInsets']:
+for method in ['show', 'hide', 'onStartInput']:
     assert any('invoke-static' in l and 'TranslateBar' in l and method in l for l in lines), method
+# Ensure onComputeInsets is never modified (no insets hook fragility).
+txt = '\n'.join(lines)
+for block in txt.split('name          : ')[1:]:
+    if block.startswith("'onComputeInsets'"):
+        assert 'TranslateBar' not in block.split('catches')[0], 'onComputeInsets must not be hooked'
 # The minimal input DEX has neither package literal. Seeing one here means the
 # injected code still tries to contact the companion or trusts the stock IME.
 for old_id in ['jp.hkm.translator', 'com.google.android.inputmethod.latin']:

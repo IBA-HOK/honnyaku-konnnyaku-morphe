@@ -7,6 +7,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.*;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
@@ -29,7 +30,8 @@ public final class TranslateBar implements ServiceConnection {
     private static final int COLOR_TEXT = 0xffffffff;
     private static final int COLOR_MUTED = 0xffb9c9df;
     private static final int COLOR_ACCENT = 0xff85ebdb;
-    private static final String HINT = "タップで翻訳 • 設定で言語変更";
+    private static final String HINT = "タップで翻訳";
+    private static final String TAG = "HkmBar";
 
     private static TranslateBar active;
     private static boolean dismissed;
@@ -40,13 +42,13 @@ public final class TranslateBar implements ServiceConnection {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
+    private final PopupWindow popup;
     private final TextView toggle, preview, original;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
-    private boolean added, enabled, bound;
-    private boolean overlaySyncQueued, wantOverlay;
+    private boolean added, enabled, bound, wantOverlay;
     private int appliedTop = -1, appliedWidth = -1;
     private int overlayTop, overlayWidth, overlayBarH;
-    private final Runnable overlaySyncRunnable = this::applyOverlayState;
+    private int tickCount;
     private Messenger remote;
     private int revision;
     private String source = "", result = "";
@@ -72,7 +74,8 @@ public final class TranslateBar implements ServiceConnection {
         try {
             dismissed = false;
             show(ime);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w(TAG, "onStartInput failed", t);
             active = null;
         }
     }
@@ -87,7 +90,10 @@ public final class TranslateBar implements ServiceConnection {
             }
             if (!allowed(ime.getCurrentInputEditorInfo())) return;
             active = new TranslateBar(ime);
-        } catch (Throwable ignored) {
+            active.main.postDelayed(active.overlayTick, 100);
+            Log.i(TAG, "bar instance created");
+        } catch (Throwable t) {
+            Log.w(TAG, "show failed", t);
             active = null;
         }
     }
@@ -99,33 +105,21 @@ public final class TranslateBar implements ServiceConnection {
             if (bar == null || bar.ime != ime) return;
             active = null;
             bar.dispose();
-        } catch (Throwable ignored) { }
-    }
-
-    /** Hooked at every return of onComputeInsets, after Gboard's own computation. */
-    public static void onInsets(InputMethodService ime, InputMethodService.Insets insets) {
-        try {
-            TranslateBar bar = active;
-            if (bar == null || bar.ime != ime || insets == null) return;
-            if (Looper.myLooper() != Looper.getMainLooper()) return;
-            bar.computeInsetsOnly(insets);
-        } catch (Throwable ignored) { }
+        } catch (Throwable t) {
+            Log.w(TAG, "hide failed", t);
+        }
     }
 
     private TranslateBar(InputMethodService ime) {
         this.ime = ime;
         this.wm = (WindowManager) ime.getSystemService(Context.WINDOW_SERVICE);
 
-        lp.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.format = PixelFormat.TRANSLUCENT;
-        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+
 
         row = new LinearLayout(ime);
         row.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
         row.setGravity(Gravity.CENTER_VERTICAL);
-        toggle = label(" 翻訳OFF ", COLOR_TEXT);
+        toggle = label(" 翻訳 ", COLOR_TEXT);
         TextView settings = label(" 設定 ", COLOR_TEXT);
         TextView close = label(" × ", COLOR_MUTED);
         original = label("", COLOR_MUTED);
@@ -141,7 +135,16 @@ public final class TranslateBar implements ServiceConnection {
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
         row.addView(settings, -2, -1);
         row.addView(close, -2, -1);
+        popup = new PopupWindow(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(44), false);
+        popup.setFocusable(false);
+        popup.setTouchable(true);
+        popup.setOutsideTouchable(false);
+        popup.setClippingEnabled(false);
+        popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
 
+        close.setMinWidth(dp(36));
+        settings.setMinWidth(dp(44));
+        toggle.setMinWidth(dp(52));
         toggle.setOnClickListener(v -> { if (enabled) stop(); else start(); });
         preview.setOnClickListener(v -> { if (!enabled) start(); else apply(); });
         settings.setOnClickListener(v -> openSettings());
@@ -164,113 +167,69 @@ public final class TranslateBar implements ServiceConnection {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
     }
 
-    /**
-     * Runs inside onComputeInsets during the window's traversal. Only Insets fields
-     * are written here; WindowManager view operations are deferred via Handler.post
-     * so no re-entrant window relayout or traversal exception can occur.
-     */
-    private void computeInsetsOnly(InputMethodService.Insets insets) {
+    private final Runnable overlayTick = this::tickOverlay;
+    private boolean popupShowing;
+
+    private void tickOverlay() {
+        try {
+            if (active != this) return;
+            updateOverlayNow();
+        } catch (Throwable t) {
+            Log.w(TAG, "tickOverlay error", t);
+        } finally {
+            if (active == this) main.postDelayed(overlayTick, 250);
+        }
+    }
+
+    private int appliedPopupY = Integer.MIN_VALUE;
+
+    private final InputMethodService.Insets tmpInsets = new InputMethodService.Insets();
+
+    private void updateOverlayNow() {
         try {
             View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
-            boolean safeWindow = decor != null
-                && ime.getWindow().isShowing()
-                && decor.getWindowToken() != null
-                && !ime.isFullscreenMode()
-                && allowed(ime.getCurrentInputEditorInfo());
-
+            EditorInfo info = ime.getCurrentInputEditorInfo();
+            tmpInsets.contentTopInsets = 0;
+            tmpInsets.visibleTopInsets = 0;
+            tmpInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_FRAME;
+            tmpInsets.touchableRegion.setEmpty();
+            try { ime.onComputeInsets(tmpInsets); } catch (Throwable ignored) { }
+            int contentTop = tmpInsets.contentTopInsets;
+            if (contentTop <= 0 && !tmpInsets.touchableRegion.isEmpty()) {
+                contentTop = tmpInsets.touchableRegion.getBounds().top;
+            }
+            int decorH = decor != null ? decor.getHeight() : 0;
+            boolean safe = decor != null && ime.getWindow().isShowing() && decor.getWindowToken() != null
+                && !ime.isFullscreenMode() && allowed(info);
             int barH = dp(44);
-            int keyboardTop = insets.contentTopInsets;
-            if (keyboardTop <= 0 && !insets.touchableRegion.isEmpty()) {
-                keyboardTop = insets.touchableRegion.getBounds().top;
-            }
-            int width = decor != null && decor.getWidth() > 0 ? decor.getWidth() : row.getResources().getDisplayMetrics().widthPixels;
-            int top = keyboardTop - barH;
-            if (!safeWindow || keyboardTop <= 0 || top < dp(48) || barH <= 0) {
-                wantOverlay = false;
-                scheduleOverlaySync();
-                if (!allowed(ime.getCurrentInputEditorInfo()) && enabled) stop();
+            int barY = contentTop - barH;
+            if (!safe || contentTop <= 0 || barY < dp(40)) {
+                if (popupShowing) { popup.dismiss(); popupShowing = false; appliedPopupY = Integer.MIN_VALUE; }
+                if (!allowed(info) && enabled) stop();
                 return;
             }
-
-            wantOverlay = true;
-            overlayTop = top;
-            overlayWidth = width;
-            overlayBarH = barH;
-
-            insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-            insets.touchableRegion.union(new Rect(0, top, width, keyboardTop));
-            insets.contentTopInsets = top;
-            insets.visibleTopInsets = Math.min(insets.visibleTopInsets > 0 ? insets.visibleTopInsets : top, top);
-            scheduleOverlaySync();
+            int width = decor.getWidth() > 0 ? decor.getWidth() : ViewGroup.LayoutParams.MATCH_PARENT;
+            if (!popupShowing) {
+                popup.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, barY);
+                popupShowing = true;
+                appliedPopupY = barY;
+                Log.i(TAG, "popup shown barY=" + barY);
+            } else if (barY != appliedPopupY) {
+                popup.update(0, barY, width, barH, true);
+                appliedPopupY = barY;
+            }
         } catch (Throwable t) {
-            wantOverlay = false;
-            scheduleOverlaySync();
+            Log.w(TAG, "updateOverlayNow failed", t);
+            try { if (popupShowing) { popup.dismiss(); popupShowing = false; } } catch (Throwable ignored) { }
+            appliedPopupY = Integer.MIN_VALUE;
         }
-    }
-
-    private void scheduleOverlaySync() {
-        if (overlaySyncQueued) return;
-        overlaySyncQueued = true;
-        main.post(overlaySyncRunnable);
-    }
-
-    /** Runs outside traversal. Coalesced to at most one pending task. */
-    private void applyOverlayState() {
-        overlaySyncQueued = false;
-        try {
-            if (active != this) {
-                removeOverlayNow();
-                return;
-            }
-            if (!wantOverlay) {
-                removeOverlaySafe();
-                return;
-            }
-            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
-            if (decor == null || decor.getWindowToken() == null || !ime.getWindow().isShowing()) {
-                removeOverlayNow();
-                return;
-            }
-            lp.token = decor.getWindowToken();
-            lp.width = overlayWidth;
-            lp.height = overlayBarH;
-            lp.x = 0;
-            lp.y = overlayTop;
-            if (!added || row.getParent() == null) {
-                row.setVisibility(View.VISIBLE);
-                wm.addView(row, lp);
-                added = true;
-            } else if (overlayTop != appliedTop || overlayWidth != appliedWidth || row.getVisibility() != View.VISIBLE) {
-                row.setVisibility(View.VISIBLE);
-                wm.updateViewLayout(row, lp);
-            }
-            appliedTop = overlayTop;
-            appliedWidth = overlayWidth;
-        } catch (Throwable t) {
-            removeOverlaySafe();
-        }
-    }
-
-    private void removeOverlayNow() {
-        try {
-            if (row.getParent() != null) wm.removeViewImmediate(row);
-        } catch (Throwable ignored) { }
-        added = false;
-        appliedTop = -1;
-        appliedWidth = -1;
-    }
-
-    private void removeOverlaySafe() {
-        try { row.setVisibility(View.GONE); } catch (Throwable ignored) { }
-        removeOverlayNow();
     }
 
     private void dispose() {
         stop();
-        wantOverlay = false;
-        main.removeCallbacks(overlaySyncRunnable);
-        overlaySyncQueued = false;
-        removeOverlaySafe();
+        main.removeCallbacks(overlayTick);
+        try { if (popupShowing) { popup.dismiss(); popupShowing = false; } } catch (Throwable ignored) { }
+        appliedPopupY = Integer.MIN_VALUE;
     }
 
     private void start() {
@@ -280,7 +239,7 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         enabled = true;
-        toggle.setText(" 翻訳ON ");
+        toggle.setText(" 翻訳中 ");
         toggle.setTextColor(COLOR_ACCENT);
         preview.setText("接続中…");
         Intent intent = new Intent(ime, TranslationService.class);
@@ -305,7 +264,7 @@ public final class TranslateBar implements ServiceConnection {
             try { ime.unbindService(this); } catch (RuntimeException ignored) { }
         }
         bound = false;
-        toggle.setText(" 翻訳OFF ");
+        toggle.setText(" 翻訳 ");
         toggle.setTextColor(COLOR_TEXT);
         preview.setText(HINT);
     }
@@ -327,6 +286,7 @@ public final class TranslateBar implements ServiceConnection {
             preview.setText("端末のロックを解除してください");
             return;
         }
+        hide(ime);
         Intent intent = new Intent(ime, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { ime.startActivity(intent); }
         catch (ActivityNotFoundException | SecurityException e) { preview.setText("設定を開けません"); }

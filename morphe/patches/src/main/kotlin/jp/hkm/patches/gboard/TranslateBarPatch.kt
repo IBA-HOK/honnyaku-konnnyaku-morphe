@@ -1,6 +1,7 @@
 package jp.hkm.patches.gboard
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.document
@@ -8,8 +9,11 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
 import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import jp.hkm.patches.shared.Constants.COMPATIBILITY_GBOARD
 import jp.hkm.patches.shared.Constants.GBOARD_PACKAGE_NAME
 import org.w3c.dom.Element
@@ -19,8 +23,6 @@ private const val EXTENSION_CLASS_TYPE = "Ljp/hkm/bridge/TranslateBar;"
 private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SERVICE_TYPE)V"
 private const val START_INPUT_REFERENCE = "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
-private const val INSETS_TYPE = "Landroid/inputmethodservice/InputMethodService\$Insets;"
-private const val INSETS_REFERENCE = "$EXTENSION_CLASS_TYPE->onInsets($INPUT_METHOD_SERVICE_TYPE$INSETS_TYPE)V"
 
 private const val APP_ID = "jp.hkm.gboard"
 private const val APP_LABEL = "HKM Keyboard"
@@ -52,6 +54,7 @@ val translateBarPatch = patch(
     extendWith("extensions/extension.mpe")
 
     execute {
+        disableSelfSignatureCheck()
         installLifecycleHooks()
         configureStandaloneKeyboard()
         val library = resourceFile("lib/arm64-v8a/libplamo3_nano.so", false)
@@ -59,6 +62,65 @@ val translateBarPatch = patch(
         val engine = LifecycleHook::class.java.getResourceAsStream("/hkm/libplamo3_nano.so")
             ?: error("Missing ARM64 microPLaMo library in patch bundle")
         engine.use { input -> library.outputStream().use { input.copyTo(it) } }
+    }
+}
+
+/**
+ * Gboard checks its own signing certificate during Application.onCreate and throws
+ * "APK is signed by unrecognized certificates". Re-signed APKs crash before any IME
+ * lifecycle hook runs. Make SignatureUtils.isSignedBy(Context, String) return true and
+ * neutralize legacy inline Arrays.equals checks, while leaving normal initialization
+ * (super.c(), Firebase setup, DI) intact.
+ */
+private fun disableSelfSignatureCheck() {
+    val ctx = "Landroid/content/Context;"
+    val str = "Ljava/lang/String;"
+    var patchedFunction = 0
+    var patchedInline = 0
+
+    fun hasString(m: com.android.tools.smali.dexlib2.iface.Method, needle: String): Boolean =
+        m.implementation?.instructions?.any { insn ->
+            (insn as? ReferenceInstruction)?.reference?.let { ref ->
+                ref is StringReference && ref.string.contains(needle)
+            } == true
+        } ?: false
+
+    classDefForEach { classDef ->
+        val isSignatureUtils = classDef.methods.any { hasString(it, "inputmethod/utils/SignatureUtils") }
+        val hasUnrecognizedMsg = classDef.methods.any { hasString(it, "APK is signed by unrecognized certificates") }
+        if (!isSignatureUtils && !hasUnrecognizedMsg) return@classDefForEach
+
+        val mutableClass = mutableClassDefBy(classDef.type)
+        for (method in mutableClass.methods) {
+            if (isSignatureUtils &&
+                method.returnType == "Z" &&
+                method.parameterTypes.map { it.toString() } == listOf(ctx, str)
+            ) {
+                method.addInstructions(0, "const/4 v0, 0x1\nreturn v0")
+                patchedFunction++
+            }
+            if (method.returnType == "V" && hasString(method, "APK is signed by unrecognized certificates")
+            ) {
+                val insns = method.implementation!!.instructions.toList()
+                for ((index, insn) in insns.withIndex()) {
+                    val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                    val five = insn as? FiveRegisterInstruction
+                    if (ref != null && five != null &&
+                        ref.definingClass == "Ljava/util/Arrays;" && ref.name == "equals"
+                    ) {
+                        val regs = "v${five.registerC}, v${five.registerD}"
+                        method.replaceInstruction(
+                            index,
+                            "invoke-static {$regs}, Ljp/hkm/bridge/SignatureBypass;->match([B[B)Z"
+                        )
+                        patchedInline++
+                    }
+                }
+            }
+        }
+    }
+    check(patchedFunction + patchedInline > 0) {
+        "Could not locate Gboard self-signature check (isSignedBy / unrecognized certificates)."
     }
 }
 
@@ -77,7 +139,6 @@ private fun installLifecycleHooks() {
 
     val hooks = linkedSetOf<LifecycleHook>()
     var inputMethodServiceCount = 0
-    val insetsOwners = linkedSetOf<String>()
 
     classDefForEach { classDef ->
         if (classDef.type == INPUT_METHOD_SERVICE_TYPE) return@classDefForEach
@@ -100,13 +161,6 @@ private fun installLifecycleHooks() {
             hooks += LifecycleHook(windowShownHook.ownerType, windowShownHook.methodName, windowShownHook.parameterTypes, SHOW_REFERENCE)
         }
 
-        // Gboard computes a touchableRegion limited to its own keyboard rectangle.
-        // Extend it right after each return of onComputeInsets on the declaring class.
-        val insetsDeclaring = findNearestDeclaringHook(
-            classDef, "onComputeInsets", listOf(INSETS_TYPE), superclasses,
-        )
-        if (insetsDeclaring != null) insetsOwners += insetsDeclaring.ownerType
-
         val hideHooks = listOfNotNull(
             findNearestDeclaringHook(classDef, ON_WINDOW_HIDDEN, emptyList(), superclasses),
             findNearestDeclaringHook(
@@ -127,7 +181,7 @@ private fun installLifecycleHooks() {
     check(inputMethodServiceCount > 0) {
         "No concrete InputMethodService subclass was found in Gboard; the patch cannot hook the IME lifecycle."
     }
-    check(hooks.any { it.callReference == SHOW_REFERENCE }) {
+    check(hooks.any { it.callReference == START_INPUT_REFERENCE || it.callReference == SHOW_REFERENCE }) {
         "Gboard's InputMethodService declares neither onStartInputView nor onWindowShown."
     }
     check(hooks.any { it.callReference == HIDE_REFERENCE }) {
@@ -152,18 +206,6 @@ private fun installLifecycleHooks() {
         method.addInstructions(0, "invoke-static/range {p0 .. p0}, ${hook.callReference}")
     }
 
-    for (owner in insetsOwners) {
-        val mutableClass = mutableClassDefBy(owner)
-        val method = mutableClass.methods.first { it.name == "onComputeInsets" }
-        val instructions = method.implementation!!.instructions
-        val returns = instructions.indices.filter {
-            instructions[it].opcode == Opcode.RETURN_VOID
-        }.sortedDescending()
-        check(returns.isNotEmpty()) { "$owner->onComputeInsets has no return-void to hook." }
-        for (index in returns) {
-            method.addInstructions(index, "invoke-static/range {p1 .. p1}, $INSETS_REFERENCE")
-        }
-    }
 }
 
 private fun extendsInputMethodService(

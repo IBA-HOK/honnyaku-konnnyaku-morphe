@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with ZipFile(patched) as apk:
         names = [n for n in apk.namelist() if re.fullmatch(r'classes\d*\.dex', n)]
         apk.extractall(tmp, members=names)
-    on_insets_calls = 0
+    on_insets_modified = False
     lifecycle = set()
     for name in names:
         raw = open(os.path.join(tmp, name), 'rb').read()
@@ -69,17 +69,16 @@ with tempfile.TemporaryDirectory() as tmp:
         lines = subprocess.check_output([bt + 'dexdump', '-d', os.path.join(tmp, name)],
                                         text=True, errors='replace').splitlines()
         in_insets = False
-        for i, line in enumerate(lines):
+        for line in lines:
             if "name          : 'onComputeInsets'" in line:
                 in_insets = True
             elif in_insets and line.strip().startswith('#') and ' : (' in line:
                 in_insets = False
-            if in_insets and 'return-void' in line:
-                assert 'TranslateBar;.onInsets' in '\n'.join(lines[max(0, i - 3):i]), line
-                on_insets_calls += 1
+            if in_insets and 'TranslateBar' in line:
+                on_insets_modified = True
             for method in ('show', 'onStartInput', 'hide'):
                 if f'TranslateBar;.{method}:' in line and 'invoke-static' in line:
                     lifecycle.add(method)
-    assert on_insets_calls >= 2, on_insets_calls
+    assert not on_insets_modified, 'onComputeInsets must remain unmodified'
     assert lifecycle == {'show', 'onStartInput', 'hide'}, lifecycle
-print(f'Verified standalone identity, runtime, JNI, and {on_insets_calls} insets exit hooks')
+print(f'Verified standalone identity, runtime, JNI, and clean onComputeInsets')
