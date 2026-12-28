@@ -9,6 +9,8 @@
 -keep class jp.hkm.bridge.TranslateBar {
     public static void show(android.inputmethodservice.InputMethodService);
     public static void hide(android.inputmethodservice.InputMethodService);
+    public static void onStartInput(android.inputmethodservice.InputMethodService);
+    public static void onInsets(android.inputmethodservice.InputMethodService, android.inputmethodservice.InputMethodService$Insets);
 }
 
 # Extension classes are only called by bytecode that patches add, so R8 sees no uses of them.

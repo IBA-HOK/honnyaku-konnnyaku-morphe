@@ -14,6 +14,9 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 4. Read the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en). If you agree, tap **モデルをダウンロード**. When the transfer starts, you can close the app. Reopen it to check for **モデルはインストール済みです。** (Installed). If needed, check storage and connectivity and tap **再試行** (Retry).
 5. Tap **Android の入力方法設定を開く** to enable **HKM Keyboard** in system settings. Return to the app and tap **キーボードを選択** to select it. Use the keyboard picker to switch back to Gboard. The **設定** button on the translation bar reopens the app.
 6. In a notes app tap **翻訳 OFF** to enable translation. Type `こんにちは` or `bonjour` and pause. The upper line shows the original and the lower line shows the translation. The first request loads the model. Tap the translation to replace the line up to the cursor and turn translation off. Some editors support preview only.
+   Tap **×** on the bar to hide it for the current field. It does not appear in fullscreen extract mode, landscape fields with too little space above the keyboard, or password/numeric fields.
+
+**Updating from v0.3.0:** v0.3.0 placed the bar inside Gboard's `inputArea`, which could draw it at the top of the screen where Gboard's touch region excluded it. v0.3.1 draws a separate non-focusable overlay anchored to the keyboard's top inset and extends Gboard's touch region. Install the new APK over v0.3.0 (`adb install -r hkm-keyboard.apk`); your model download and language settings are kept.
 
 **Coming from v0.2.0?** This is a new app, not an in-place update. Download the model again and set your languages in HKM Keyboard. After testing, you can remove the old translator app. Do not uninstall official Gboard. If you previously replaced it with the old modified build, that build still occupies the official package name; HKM Keyboard does not restore or modify it.
 
@@ -35,6 +38,9 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 4. [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) に同意できる場合は **モデルをダウンロード** をタップします。転送が始まれば画面を閉じてもかまいません。開き直して **モデルはインストール済みです。** と表示されれば準備完了です。失敗時は空き容量と通信を確認し **再試行** をタップしてください。
 5. **Android の入力方法設定を開く** をタップし、**HKM Keyboard** を有効にします。アプリに戻って **キーボードを選択** から HKM Keyboard を選びます。入力中はキーボード切り替えボタンで公式 Gboard に戻せます。翻訳バーの **設定** からもアプリを開けます。
 6. メモアプリなどで **翻訳 OFF** をタップして翻訳を有効にし、`こんにちは` や `bonjour` と入力して少し待ちます。上段が原文、下段が訳です。初回はモデルの読み込みに時間がかかります。訳をタップするとカーソル直前の行を置き換え、翻訳が OFF に戻ります。置換できない入力欄ではプレビューのみです。
+   バーの **×** でその入力欄での表示を閉じられます。全画面抽出モード、キーボード上に十分な空間がない横画面、パスワード・数値欄では表示されません。
+
+**v0.3.0 からの更新：** v0.3.0 は Gboard 内部の `inputArea` にバーを追加するため、画面上部に表示されタッチ領域外となって操作できない問題がありました。v0.3.1 ではキーボードの上端座標に独立したオーバーレイを置き、Gboard のタッチ領域を拡張する方式に修正しました。同じ署名のまま上書きインストールできます（`adb install -r hkm-keyboard.apk`）。ダウンロード済みモデルと言語設定は引き継がれます。
 
 **v0.2.0 からの移行：** 旧版への上書きではなく、新規インストールです。保存領域が異なるため、HKM Keyboard でモデルを再取得し、言語を設定してください。動作確認後、旧補助アプリは削除できます。公式 Gboard は削除不要です。以前に旧パッチ版を公式版の代わりに入れた場合、旧パッチ版は公式版と同じパッケージ名のままです。新版の導入だけでは公式版に戻りません。
 

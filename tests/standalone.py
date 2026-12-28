@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from zipfile import ZIP_STORED, ZipFile
 
 stock, patched = sys.argv[1:]
@@ -23,6 +24,9 @@ def identities(xml):
 
 original, standalone = manifest(stock), manifest(patched)
 assert 'package="jp.hkm.gboard"' in standalone
+version_codes = [int(v) for m in (original, standalone)
+                 for v in re.findall(r':versionCode\(\w+\)=(\d+)', m)[:1]]
+assert len(version_codes) == 2 and version_codes[1] > version_codes[0]
 assert 'E: original-package ' not in standalone
 assert 'coreApp=true' not in standalone
 assert int(re.search(r':minSdkVersion\(\w+\)=(\d+)', standalone)[1]) >= 28
@@ -50,4 +54,32 @@ with ZipFile(patched) as apk:
             expected = {c for c in expected if ('L' + c + ';').encode() not in dex}
     assert not expected, expected
 subprocess.run([bt + 'zipalign', '-c', '-P', '16', '4', patched], check=True)
-print('Verified isolated providers and permissions, launcher, IME, translation runtime and JNI library')
+
+# Verify lifecycle and onComputeInsets hooks actually landed in the patched DEX.
+with tempfile.TemporaryDirectory() as tmp:
+    with ZipFile(patched) as apk:
+        names = [n for n in apk.namelist() if re.fullmatch(r'classes\d*\.dex', n)]
+        apk.extractall(tmp, members=names)
+    on_insets_calls = 0
+    lifecycle = set()
+    for name in names:
+        raw = open(os.path.join(tmp, name), 'rb').read()
+        if b'Lmoa;' not in raw and b'Ljp/hkm/bridge/TranslateBar;' not in raw:
+            continue
+        lines = subprocess.check_output([bt + 'dexdump', '-d', os.path.join(tmp, name)],
+                                        text=True, errors='replace').splitlines()
+        in_insets = False
+        for i, line in enumerate(lines):
+            if "name          : 'onComputeInsets'" in line:
+                in_insets = True
+            elif in_insets and line.strip().startswith('#') and ' : (' in line:
+                in_insets = False
+            if in_insets and 'return-void' in line:
+                assert 'TranslateBar;.onInsets' in '\n'.join(lines[max(0, i - 3):i]), line
+                on_insets_calls += 1
+            for method in ('show', 'onStartInput', 'hide'):
+                if f'TranslateBar;.{method}:' in line and 'invoke-static' in line:
+                    lifecycle.add(method)
+    assert on_insets_calls >= 2, on_insets_calls
+    assert lifecycle == {'show', 'onStartInput', 'hide'}, lifecycle
+print(f'Verified standalone identity, runtime, JNI, and {on_insets_calls} insets exit hooks')

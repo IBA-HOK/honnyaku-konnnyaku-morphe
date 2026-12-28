@@ -8,6 +8,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
 import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import jp.hkm.patches.shared.Constants.COMPATIBILITY_GBOARD
 import jp.hkm.patches.shared.Constants.GBOARD_PACKAGE_NAME
@@ -16,7 +17,10 @@ import org.w3c.dom.Element
 private const val INPUT_METHOD_SERVICE_TYPE = "Landroid/inputmethodservice/InputMethodService;"
 private const val EXTENSION_CLASS_TYPE = "Ljp/hkm/bridge/TranslateBar;"
 private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SERVICE_TYPE)V"
+private const val START_INPUT_REFERENCE = "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
+private const val INSETS_TYPE = "Landroid/inputmethodservice/InputMethodService\$Insets;"
+private const val INSETS_REFERENCE = "$EXTENSION_CLASS_TYPE->onInsets($INPUT_METHOD_SERVICE_TYPE$INSETS_TYPE)V"
 
 private const val APP_ID = "jp.hkm.gboard"
 private const val APP_LABEL = "HKM Keyboard"
@@ -73,6 +77,7 @@ private fun installLifecycleHooks() {
 
     val hooks = linkedSetOf<LifecycleHook>()
     var inputMethodServiceCount = 0
+    val insetsOwners = linkedSetOf<String>()
 
     classDefForEach { classDef ->
         if (classDef.type == INPUT_METHOD_SERVICE_TYPE) return@classDefForEach
@@ -81,17 +86,26 @@ private fun installLifecycleHooks() {
 
         inputMethodServiceCount++
 
-        val showHook =
-            findNearestDeclaringHook(
-                classDef,
-                ON_START_INPUT_VIEW,
-                START_INPUT_VIEW_PARAMETERS,
-                superclasses,
-            )
-                ?: findNearestDeclaringHook(classDef, ON_WINDOW_SHOWN, emptyList(), superclasses)
-        if (showHook != null) {
-            hooks += LifecycleHook(showHook.ownerType, showHook.methodName, showHook.parameterTypes, SHOW_REFERENCE)
+        val startHook = findNearestDeclaringHook(
+            classDef,
+            ON_START_INPUT_VIEW,
+            START_INPUT_VIEW_PARAMETERS,
+            superclasses,
+        )
+        if (startHook != null) {
+            hooks += LifecycleHook(startHook.ownerType, startHook.methodName, startHook.parameterTypes, START_INPUT_REFERENCE)
         }
+        val windowShownHook = findNearestDeclaringHook(classDef, ON_WINDOW_SHOWN, emptyList(), superclasses)
+        if (windowShownHook != null) {
+            hooks += LifecycleHook(windowShownHook.ownerType, windowShownHook.methodName, windowShownHook.parameterTypes, SHOW_REFERENCE)
+        }
+
+        // Gboard computes a touchableRegion limited to its own keyboard rectangle.
+        // Extend it right after each return of onComputeInsets on the declaring class.
+        val insetsDeclaring = findNearestDeclaringHook(
+            classDef, "onComputeInsets", listOf(INSETS_TYPE), superclasses,
+        )
+        if (insetsDeclaring != null) insetsOwners += insetsDeclaring.ownerType
 
         val hideHooks = listOfNotNull(
             findNearestDeclaringHook(classDef, ON_WINDOW_HIDDEN, emptyList(), superclasses),
@@ -104,6 +118,9 @@ private fun installLifecycleHooks() {
         )
         hideHooks.forEach { hook ->
             hooks += LifecycleHook(hook.ownerType, hook.methodName, hook.parameterTypes, HIDE_REFERENCE)
+        }
+        findNearestDeclaringHook(classDef, "onFinishInput", emptyList(), superclasses)?.let { finish ->
+            hooks += LifecycleHook(finish.ownerType, finish.methodName, finish.parameterTypes, HIDE_REFERENCE)
         }
     }
 
@@ -133,6 +150,19 @@ private fun installLifecycleHooks() {
 
         // Use the range form because p0 can be above v15 in methods with many registers.
         method.addInstructions(0, "invoke-static/range {p0 .. p0}, ${hook.callReference}")
+    }
+
+    for (owner in insetsOwners) {
+        val mutableClass = mutableClassDefBy(owner)
+        val method = mutableClass.methods.first { it.name == "onComputeInsets" }
+        val instructions = method.implementation!!.instructions
+        val returns = instructions.indices.filter {
+            instructions[it].opcode == Opcode.RETURN_VOID
+        }.sortedDescending()
+        check(returns.isNotEmpty()) { "$owner->onComputeInsets has no return-void to hook." }
+        for (index in returns) {
+            method.addInstructions(index, "invoke-static/range {p1 .. p1}, $INSETS_REFERENCE")
+        }
     }
 }
 
@@ -200,6 +230,9 @@ private fun configureStandaloneKeyboard() {
         check(manifest.getAttribute("package") == GBOARD_PACKAGE_NAME)
         val app = manifest.childElements("application").single()
         manifest.setAttribute("package", APP_ID)
+        // Allow clean in-place updates over earlier standalone HKM Keyboard builds.
+        val nextVersionCode = (manifest.android("versionCode").toLongOrNull() ?: 1L) + 1L
+        manifest.attr("versionCode", nextVersionCode.toString())
         // This is a user-installed IME, not a replacement for a system keyboard.
         manifest.removeAttribute("coreApp")
         manifest.childElements("original-package").forEach { manifest.removeChild(it) }

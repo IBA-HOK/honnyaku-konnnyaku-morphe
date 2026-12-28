@@ -1,9 +1,12 @@
 package jp.hkm.bridge;
 
 import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.*;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
@@ -13,29 +16,33 @@ import jp.hkm.translator.MainActivity;
 import jp.hkm.translator.TranslationService;
 
 /**
- * Runs in the IME. The translation runtime and settings are part of this same
- * APK; this class only reads the current line up to the cursor and exchanges it
- * over a local, explicitly bound Messenger. No network, storage or model code
- * lives here, and typed text is never logged.
+ * Standalone overlay above the keyboard, driven by Gboard's own computed insets.
+ *
+ * Gboard's onComputeInsets limits touches to its internal keyboard rectangle.
+ * A child added into Gboard's view tree receives no touches and shifting margins
+ * breaks its layout. Instead this class never modifies Gboard's views. It adds a
+ * separate WindowManager view on the IME window token at contentTopInsets and
+ * unions that rectangle into Insets.touchableRegion after Gboard computes it.
  */
 public final class TranslateBar implements ServiceConnection {
     private static final int COLOR_BAR = 0xff172534;
     private static final int COLOR_TEXT = 0xffffffff;
+    private static final int COLOR_MUTED = 0xffb9c9df;
     private static final int COLOR_ACCENT = 0xff85ebdb;
-    private static final String HINT = "タップで翻訳を開始 • 設定で言語を選択";
+    private static final String HINT = "タップで翻訳 • 設定で言語変更";
+
     private static TranslateBar active;
-    private static InputMethodService pending;
-    private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static boolean dismissed;
     private static final Executor READS = Executors.newSingleThreadExecutor();
+
     private final InputMethodService ime;
+    private final WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
-    private final TextView toggle, settings, original, preview;
-    private final HorizontalScrollView translationScroll;
-    private final View keyboard;
-    private final int oldMargin;
-    private boolean enabled, bound;
+    private final TextView toggle, preview, original;
+    private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
+    private boolean added, enabled, bound;
     private Messenger remote;
     private int revision;
     private String source = "", result = "";
@@ -56,115 +63,172 @@ public final class TranslateBar implements ServiceConnection {
         }
     }
 
+    /** Hooked into onStartInputView. A new field clears any manual dismissal. */
+    public static void onStartInput(InputMethodService ime) {
+        dismissed = false;
+        show(ime);
+    }
+
+    /** Hooked into onWindowShown. Idempotent while already attached. */
     public static void show(InputMethodService ime) {
-        if (active != null) hide(active.ime);
-        pending = ime;
-        // The injected callback runs at method entry, before Gboard finishes creating its view.
-        UI.post(() -> {
-            if (pending != ime) return;
-            pending = null;
-            attach(ime);
-        });
-    }
-
-    private static void attach(InputMethodService ime) {
+        if (ime == null || dismissed) return;
+        if (active != null) {
+            if (active.ime == ime) return;
+            hide(active.ime);
+        }
         if (!allowed(ime.getCurrentInputEditorInfo())) return;
-        View decor = ime.getWindow().getWindow().getDecorView();
-        View area = decor.findViewById(android.R.id.inputArea);
-        if (!(area instanceof FrameLayout)) return;
-        FrameLayout frame = (FrameLayout) area;
-        if (frame.getChildCount() != 1) return;
-        active = new TranslateBar(ime, frame);
+        active = new TranslateBar(ime);
     }
 
+    /** Hooked into onWindowHidden / onFinishInputView / onFinishInput. */
     public static void hide(InputMethodService ime) {
-        if (pending == ime) pending = null;
         TranslateBar bar = active;
         if (bar == null || bar.ime != ime) return;
         active = null;
-        bar.stop();
-        if (bar.row.getParent() instanceof ViewGroup) ((ViewGroup) bar.row.getParent()).removeView(bar.row);
-        if (bar.keyboard.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.keyboard.getLayoutParams();
-            lp.topMargin = bar.oldMargin;
-            bar.keyboard.setLayoutParams(lp);
-        }
+        bar.dispose();
     }
 
-    private TranslateBar(InputMethodService ime, FrameLayout frame) {
+    /** Hooked at every return of onComputeInsets, after Gboard's own computation. */
+    public static void onInsets(InputMethodService ime, InputMethodService.Insets insets) {
+        TranslateBar bar = active;
+        if (bar == null || bar.ime != ime || insets == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) return;
+        bar.syncOverlay(insets);
+    }
+
+    private TranslateBar(InputMethodService ime) {
         this.ime = ime;
-        keyboard = frame.getChildAt(0);
-        int height = Math.round(54 * ime.getResources().getDisplayMetrics().density);
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) keyboard.getLayoutParams();
-        oldMargin = lp.topMargin;
-        lp.topMargin += height;
-        keyboard.setLayoutParams(lp);
+        this.wm = (WindowManager) ime.getSystemService(Context.WINDOW_SERVICE);
+
+        lp.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.format = PixelFormat.TRANSLUCENT;
+        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+
         row = new LinearLayout(ime);
-        row.setBackgroundColor(COLOR_BAR);
-        toggle = label(" 翻訳 OFF ");
-        settings = label(" 設定 ");
-        original = label("");
-        original.setTextSize(13);
-        original.setSingleLine();
-        original.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        original.setVisibility(View.GONE);
-        preview = label(HINT);
-        preview.setTextColor(COLOR_ACCENT);
-        preview.setSingleLine();
-        translationScroll = new HorizontalScrollView(ime);
-        translationScroll.setFillViewport(true);
-        translationScroll.addView(preview, -2, -1);
+        row.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        toggle = label(" 翻訳OFF ", COLOR_TEXT);
+        TextView settings = label(" 設定 ", COLOR_TEXT);
+        TextView close = label(" × ", COLOR_MUTED);
+        original = label("", COLOR_MUTED);
+        original.setTextSize(11);
+        preview = label(HINT, COLOR_ACCENT);
+
         LinearLayout lines = new LinearLayout(ime);
         lines.setOrientation(LinearLayout.VERTICAL);
+        lines.setGravity(Gravity.CENTER_VERTICAL);
         lines.addView(original, new LinearLayout.LayoutParams(-1, 0, 1));
-        lines.addView(translationScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        lines.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
         row.addView(toggle, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
         row.addView(settings, -2, -1);
-        frame.addView(row, new FrameLayout.LayoutParams(-1, height, Gravity.TOP));
-        row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
-            @Override public void onViewDetachedFromWindow(View v) {
-                if (active == TranslateBar.this) {
-                    stop();
-                    UI.post(() -> {
-                        if (active == TranslateBar.this && !v.isAttachedToWindow()) hide(ime);
-                    });
-                }
-            }
-        });
+        row.addView(close, -2, -1);
+
         toggle.setOnClickListener(v -> { if (enabled) stop(); else start(); });
-        settings.setOnClickListener(v -> openSettings());
         preview.setOnClickListener(v -> { if (!enabled) start(); else apply(); });
+        settings.setOnClickListener(v -> openSettings());
+        close.setOnClickListener(v -> { dismissed = true; hide(ime); });
     }
 
-    private TextView label(String text) {
+    private TextView label(String text, int color) {
         TextView v = new TextView(ime);
-        v.setTextColor(COLOR_TEXT);
+        v.setTextColor(color);
         v.setGravity(Gravity.CENTER);
-        v.setTextSize(15);
+        v.setTextSize(14);
         v.setSaveEnabled(false);
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
         v.setText(text);
         return v;
+    }
+
+    private int dp(float value) {
+        return Math.round(value * ime.getResources().getDisplayMetrics().density);
+    }
+
+    /** Position above the keyboard and extend Gboard's touchable region. Never touches Gboard views. */
+    private void syncOverlay(InputMethodService.Insets insets) {
+        try {
+            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+            boolean safeWindow = decor != null
+                && ime.getWindow().isShowing()
+                && decor.getWindowToken() != null
+                && !ime.isFullscreenMode()
+                && allowed(ime.getCurrentInputEditorInfo());
+
+            int barH = dp(44);
+            int keyboardTop = insets.contentTopInsets;
+            if (keyboardTop <= 0 && !insets.touchableRegion.isEmpty()) {
+                keyboardTop = insets.touchableRegion.getBounds().top;
+            }
+            int width = decor != null && decor.getWidth() > 0 ? decor.getWidth() : row.getResources().getDisplayMetrics().widthPixels;
+            // Safety: never place the bar at the very top of the screen or on tiny landscape remnants.
+            int top = keyboardTop - barH;
+            if (!safeWindow || keyboardTop <= 0 || top < dp(48) || barH <= 0) {
+                removeOverlay();
+                if (!allowed(ime.getCurrentInputEditorInfo()) && enabled) stop();
+                return;
+            }
+
+            lp.token = decor.getWindowToken();
+            lp.width = width;
+            lp.height = barH;
+            lp.x = 0;
+            lp.y = top;
+            if (!added) {
+                if (row.getParent() == null) {
+                    wm.addView(row, lp);
+                    added = true;
+                }
+            } else {
+                wm.updateViewLayout(row, lp);
+            }
+
+            insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+            insets.touchableRegion.union(new Rect(0, top, width, keyboardTop));
+            insets.contentTopInsets = top;
+            insets.visibleTopInsets = Math.min(insets.visibleTopInsets > 0 ? insets.visibleTopInsets : top, top);
+        } catch (RuntimeException e) {
+            removeOverlay();
+        }
+    }
+
+    private void removeOverlay() {
+        if (!added && row.getParent() == null) return;
+        try {
+            wm.removeViewImmediate(row);
+        } catch (RuntimeException ignored) {
+            try {
+                if (row.getParent() instanceof ViewGroup) ((ViewGroup) row.getParent()).removeView(row);
+            } catch (RuntimeException ignoredAgain) { }
+        }
+        added = false;
+    }
+
+    private void dispose() {
+        stop();
+        removeOverlay();
+        row.removeAllViews();
     }
 
     private void start() {
         if (!isUserUnlocked(ime)) {
             stop();
-            preview.setText("端末のロックを解除してから翻訳してください");
+            preview.setText("端末のロックを解除してください");
             return;
         }
         enabled = true;
-        toggle.setText(" 翻訳 ON ");
+        toggle.setText(" 翻訳ON ");
+        toggle.setTextColor(COLOR_ACCENT);
         preview.setText("接続中…");
-        // Same-APK component: the service is declared non-exported and checks
-        // Message.sendingUid against this app's UID on every request.
         Intent intent = new Intent(ime, TranslationService.class);
         try { bound = ime.bindService(intent, this, Context.BIND_AUTO_CREATE); }
         catch (SecurityException ignored) { bound = false; }
         if (!bound) {
             stop();
-            preview.setText("翻訳を開始できませんでした");
+            preview.setText("翻訳サービスを開始できませんでした");
         }
     }
 
@@ -177,9 +241,12 @@ public final class TranslateBar implements ServiceConnection {
         source = result = "";
         original.setText("");
         original.setVisibility(View.GONE);
-        if (bound) ime.unbindService(this);
+        if (bound) {
+            try { ime.unbindService(this); } catch (RuntimeException ignored) { }
+        }
         bound = false;
-        toggle.setText(" 翻訳 OFF ");
+        toggle.setText(" 翻訳OFF ");
+        toggle.setTextColor(COLOR_TEXT);
         preview.setText(HINT);
     }
 
@@ -191,22 +258,18 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         remote = new Messenger(binder);
-        preview.setText("入力すると翻訳 • 訳をタップで置換");
+        preview.setText("入力して少し待つ • 訳をタップで置換");
         poll();
     }
 
     private void openSettings() {
         if (!isUserUnlocked(ime)) {
-            preview.setText("端末のロックを解除してから設定を開いてください");
+            preview.setText("端末のロックを解除してください");
             return;
         }
-        Intent intent = new Intent(ime, MainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            ime.startActivity(intent);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            preview.setText("設定を開けませんでした");
-        }
+        Intent intent = new Intent(ime, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ime.startActivity(intent); }
+        catch (ActivityNotFoundException | SecurityException e) { preview.setText("設定を開けません"); }
     }
 
     private static boolean isUserUnlocked(Context context) {
@@ -228,7 +291,6 @@ public final class TranslateBar implements ServiceConnection {
         if (!enabled || active != this) return;
         InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) { stop(); return; }
-        // A remote editor can block for seconds. Never poll it on the keyboard UI thread.
         int generation = revision;
         READS.execute(() -> {
             String next = readLine(ic);
@@ -251,11 +313,10 @@ public final class TranslateBar implements ServiceConnection {
             int id = ++revision;
             original.setText(next);
             original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-            translationScroll.scrollTo(0, 0);
-            preview.setText(next.isEmpty() ? "短い文を入力してください" : "翻訳中…");
-            if (!next.isEmpty()) main.postDelayed(() -> request(id), 260);
+            preview.setText(next.isEmpty() ? "短い単語・文を入力してください" : "翻訳中…");
+            if (!next.isEmpty()) main.postDelayed(() -> request(id), 300);
         }
-        main.postDelayed(this::poll, 160);
+        main.postDelayed(this::poll, 180);
     }
 
     private void request(int id) {
@@ -280,7 +341,6 @@ public final class TranslateBar implements ServiceConnection {
         InputConnection ic = ime.getCurrentInputConnection();
         if (result.isEmpty() || ic == null || ic != connection || !allowed(ime.getCurrentInputEditorInfo())
                 || !source.equals(readLine(ic))) return;
-        // Select and verify the exact range first. Never delete text to simulate replacement.
         ExtractedTextRequest req = new ExtractedTextRequest();
         req.hintMaxChars = 256;
         ExtractedText e = ic.getExtractedText(req, 0);

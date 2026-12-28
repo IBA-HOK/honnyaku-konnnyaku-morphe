@@ -32,6 +32,12 @@ class Base extends InputMethodService {
     public void onWindowShown() { super.onWindowShown(); }
     public void onWindowHidden() { super.onWindowHidden(); }
     public void onFinishInputView(boolean finishing) { super.onFinishInputView(finishing); }
+    public void onFinishInput() { super.onFinishInput(); }
+    public void onComputeInsets(android.inputmethodservice.InputMethodService.Insets outInsets) {
+        super.onComputeInsets(outInsets);
+        if (outInsets == null) return;
+        outInsets.contentTopInsets = 100;
+    }
 }
 public class LatinIME extends Base {}
 JAVA
@@ -48,13 +54,22 @@ unzip -q patched.apk 'classes*.dex'
 python3 - <<'PY'
 from pathlib import Path
 lines = Path('disassembly.txt').read_text().splitlines()
-for method in ['show', 'hide']:
+for method in ['show', 'hide', 'onStartInput', 'onInsets']:
     assert any('invoke-static' in l and 'TranslateBar' in l and method in l for l in lines), method
 # The minimal input DEX has neither package literal. Seeing one here means the
 # injected code still tries to contact the companion or trusts the stock IME.
 for old_id in ['jp.hkm.translator', 'com.google.android.inputmethod.latin']:
     assert not any('const-string' in l and f'"{old_id}"' in l for l in lines), old_id
 assert any('const-class' in l and 'Ljp/hkm/translator/TranslationService;' in l for l in lines)
+# Regression guard: bridge classes never reparent into framework inputArea or shift keyboard topMargin.
+bridge_code = []
+in_bridge = False
+for line in lines:
+    if 'Class descriptor' in line:
+        in_bridge = 'Ljp/hkm/bridge/' in line
+    if in_bridge:
+        bridge_code.append(line)
+assert bridge_code and not any('inputArea' in l or 'topMargin' in l for l in bridge_code)
 manifest = Path('manifest.txt').read_text()
 assert 'package="jp.hkm.gboard"' in manifest
 assert '"jp.hkm.gboard;jp.hkm.gboard.fileprovider"' in manifest
