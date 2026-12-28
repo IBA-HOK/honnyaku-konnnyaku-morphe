@@ -155,8 +155,11 @@ public final class TranslateBar implements ServiceConnection {
         toggle.setThumbTintList(thumbTint);
         toggle.setTrackTintList(trackTint);
         toggle.setChecked(false);
-        TextView settings = label(ui(" 設定 ", " Settings "), COLOR_TEXT);
-        settings.setTextSize(13);
+        android.widget.ImageView settings = new android.widget.ImageView(ime);
+        settings.setImageDrawable(new GearIcon(ime, COLOR_TEXT));
+        settings.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        settings.setPadding(dp(3), 0, dp(3), 0);
+        settings.setContentDescription(ui("設定", "Settings"));
         TextView close = label("×", COLOR_MUTED);
         close.setTextSize(15);
         original = label("", COLOR_MUTED);
@@ -179,7 +182,7 @@ public final class TranslateBar implements ServiceConnection {
         row.addView(leftCol, new LinearLayout.LayoutParams(dp(80), -1));
         row.addView(toggleCol, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
-        row.addView(settings, -2, -1);
+        row.addView(settings, new LinearLayout.LayoutParams(dp(30), -1));
         row.addView(close, new LinearLayout.LayoutParams(dp(26), -1));
         popup = new PopupWindow(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(48), false);
         popup.setFocusable(false);
@@ -247,6 +250,42 @@ public final class TranslateBar implements ServiceConnection {
         } catch (Throwable t) {
             Log.w(TAG, "language menu failed", t);
         }
+    }
+
+    /** Simple vector-drawn gear icon so no font glyph is required. */
+    private static final class GearIcon extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint holePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        GearIcon(android.content.Context ctx, int color) {
+            paint.setColor(color);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            holePaint.setColor(COLOR_BAR);
+            holePaint.setStyle(android.graphics.Paint.Style.FILL);
+        }
+
+        @Override public void draw(android.graphics.Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            float cx = b.centerX();
+            float cy = b.centerY();
+            float size = Math.min(b.width(), b.height());
+            float outerR = size * 0.42f;
+            float bodyR = size * 0.29f;
+            float holeR = size * 0.12f;
+            float toothW = size * 0.09f;
+            for (int i = 0; i < 8; i++) {
+                canvas.save();
+                canvas.rotate(i * 45f, cx, cy);
+                canvas.drawRect(cx - toothW / 2f, cy - outerR, cx + toothW / 2f, cy - bodyR + 1f, paint);
+                canvas.restore();
+            }
+            canvas.drawCircle(cx, cy, bodyR, paint);
+            canvas.drawCircle(cx, cy, holeR, holePaint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     private TextView label(String text, int color) {
