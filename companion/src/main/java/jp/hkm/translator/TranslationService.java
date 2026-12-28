@@ -1,17 +1,29 @@
 package jp.hkm.translator;
 
 import android.app.Service;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.os.*;
-import android.provider.Settings;
 import java.io.File;
 
-/** One active decode and at most one queued request, even while typing rapidly. */
+/**
+ * Translation runtime hosted inside the patched IME package. The translate bar
+ * lives in the same APK and binds with an explicit in-process Intent; the
+ * service is not exported.
+ *
+ * <p>Only the app's own UID is accepted. Requests are limited to the 96 UTF-16
+ * unit line previewed by the bar. The submitted text is neither logged nor
+ * persisted, and this service performs no network I/O. The model and language
+ * preferences live in credential-encrypted storage, so translation is refused
+ * until the user has unlocked the device.
+ */
 public final class TranslationService extends Service {
-    private static final String GBOARD = "com.google.android.inputmethod.latin";
-    private final HandlerThread thread = new HandlerThread("microplamo", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+    private static final int MESSAGE_TRANSLATE = 1;
+    private static final int MESSAGE_OK = 1;
+    private static final int MESSAGE_ERROR = 2;
+    private static final int MAX_CHARS = 96;
+    private static final int THREAD_PRIORITY = android.os.Process.THREAD_PRIORITY_BACKGROUND;
+
+    private final HandlerThread thread = new HandlerThread("microplamo", THREAD_PRIORITY);
     private Handler worker;
     private volatile int generation;
     private boolean closed;
@@ -26,30 +38,41 @@ public final class TranslationService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return inbox.getBinder(); }
 
-    private boolean authorized(int uid) {
-        String ime = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
-        ComponentName current = ime == null ? null : ComponentName.unflattenFromString(ime);
-        if (current == null || !GBOARD.equals(current.getPackageName())) return false;
-        try { return getPackageManager().getPackageUid(GBOARD, 0) == uid; }
-        catch (PackageManager.NameNotFoundException e) { return false; }
+    /**
+     * {@link Messenger} stamps the sending UID from the Binder transaction into
+     * {@link Message#sendingUid}. The bar is part of this APK, so requests from
+     * any other UID are rejected even if a component were ever re-exported.
+     * A UID check is sufficient here; there is no need to inspect the default
+     * IME or query packages through the package manager.
+     */
+    private static boolean fromThisApp(Message message) {
+        return message.sendingUid == android.os.Process.myUid();
     }
 
     private boolean receive(Message m) {
-        if (closed || m.what != 1 || m.replyTo == null || !authorized(m.sendingUid)) return true;
+        if (closed || m.what != MESSAGE_TRANSLATE || m.replyTo == null || !fromThisApp(m)) {
+            return true;
+        }
         Messenger client = m.replyTo;
         int id = m.arg1;
         String text = m.getData().getString("text", "");
-        if (text == null || text.isEmpty() || text.length() > 96) return true;
+        if (text == null || text.isEmpty() || text.length() > MAX_CHARS) {
+            return true;
+        }
         int request = ++generation;
         worker.removeCallbacksAndMessages(null);
         engine.cancel();
         worker.post(() -> {
-            File model = Models.installed(this);
-            if (!model.isFile()) {
-                reply(client, id, false, "翻訳アプリでモデルを取得してください");
-                return;
-            }
             try {
+                if (!Models.isUserUnlocked(this)) {
+                    reply(client, id, false, "端末のロックを解除してから翻訳してください");
+                    return;
+                }
+                File model = Models.installed(this);
+                if (!model.isFile()) {
+                    reply(client, id, false, "翻訳設定からモデルを取得してください");
+                    return;
+                }
                 String sourceLang = LanguageSettings.source(this);
                 String targetLang = LanguageSettings.target(this);
                 if (generation != request) return;
@@ -64,9 +87,13 @@ public final class TranslationService extends Service {
     }
 
     private static void reply(Messenger client, int id, boolean success, String text) {
-        Message m = Message.obtain(null, success ? 1 : 2, id, 0);
+        Message m = Message.obtain(null, success ? MESSAGE_OK : MESSAGE_ERROR, id, 0);
         m.getData().putString("text", text);
-        try { client.send(m); } catch (RemoteException ignored) { /* IME already closed */ }
+        try {
+            client.send(m);
+        } catch (RemoteException ignored) {
+            // The keyboard was closed while the decode was running.
+        }
     }
 
     @Override public void onDestroy() {

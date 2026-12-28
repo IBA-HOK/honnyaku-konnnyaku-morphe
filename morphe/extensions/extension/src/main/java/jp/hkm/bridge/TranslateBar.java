@@ -9,9 +9,20 @@ import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import jp.hkm.translator.MainActivity;
+import jp.hkm.translator.TranslationService;
 
-/** Runs in the IME. No network, storage or model code here. */
+/**
+ * Runs in the IME. The translation runtime and settings are part of this same
+ * APK; this class only reads the current line up to the cursor and exchanges it
+ * over a local, explicitly bound Messenger. No network, storage or model code
+ * lives here, and typed text is never logged.
+ */
 public final class TranslateBar implements ServiceConnection {
+    private static final int COLOR_BAR = 0xff172534;
+    private static final int COLOR_TEXT = 0xffffffff;
+    private static final int COLOR_ACCENT = 0xff85ebdb;
+    private static final String HINT = "タップで翻訳を開始 • 設定で言語を選択";
     private static TranslateBar active;
     private static InputMethodService pending;
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -20,7 +31,7 @@ public final class TranslateBar implements ServiceConnection {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
-    private final TextView toggle, original, preview;
+    private final TextView toggle, settings, original, preview;
     private final HorizontalScrollView translationScroll;
     private final View keyboard;
     private final int oldMargin;
@@ -89,15 +100,16 @@ public final class TranslateBar implements ServiceConnection {
         lp.topMargin += height;
         keyboard.setLayoutParams(lp);
         row = new LinearLayout(ime);
-        row.setBackgroundColor(0xff172534);
+        row.setBackgroundColor(COLOR_BAR);
         toggle = label(" 翻訳 OFF ");
+        settings = label(" 設定 ");
         original = label("");
         original.setTextSize(13);
         original.setSingleLine();
         original.setEllipsize(android.text.TextUtils.TruncateAt.START);
         original.setVisibility(View.GONE);
-        preview = label("タップで翻訳を開始 • 言語は補助アプリで設定");
-        preview.setTextColor(0xff85ebdb);
+        preview = label(HINT);
+        preview.setTextColor(COLOR_ACCENT);
         preview.setSingleLine();
         translationScroll = new HorizontalScrollView(ime);
         translationScroll.setFillViewport(true);
@@ -108,6 +120,7 @@ public final class TranslateBar implements ServiceConnection {
         lines.addView(translationScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         row.addView(toggle, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(settings, -2, -1);
         frame.addView(row, new FrameLayout.LayoutParams(-1, height, Gravity.TOP));
         row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {}
@@ -121,12 +134,13 @@ public final class TranslateBar implements ServiceConnection {
             }
         });
         toggle.setOnClickListener(v -> { if (enabled) stop(); else start(); });
+        settings.setOnClickListener(v -> openSettings());
         preview.setOnClickListener(v -> { if (!enabled) start(); else apply(); });
     }
 
     private TextView label(String text) {
         TextView v = new TextView(ime);
-        v.setTextColor(0xffffffff);
+        v.setTextColor(COLOR_TEXT);
         v.setGravity(Gravity.CENTER);
         v.setTextSize(15);
         v.setSaveEnabled(false);
@@ -135,15 +149,22 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void start() {
+        if (!isUserUnlocked(ime)) {
+            stop();
+            preview.setText("端末のロックを解除してから翻訳してください");
+            return;
+        }
         enabled = true;
         toggle.setText(" 翻訳 ON ");
         preview.setText("接続中…");
-        Intent intent = new Intent().setClassName("jp.hkm.translator", "jp.hkm.translator.TranslationService");
+        // Same-APK component: the service is declared non-exported and checks
+        // Message.sendingUid against this app's UID on every request.
+        Intent intent = new Intent(ime, TranslationService.class);
         try { bound = ime.bindService(intent, this, Context.BIND_AUTO_CREATE); }
         catch (SecurityException ignored) { bound = false; }
         if (!bound) {
             stop();
-            preview.setText("翻訳アプリをインストールしてください");
+            preview.setText("翻訳を開始できませんでした");
         }
     }
 
@@ -159,14 +180,38 @@ public final class TranslateBar implements ServiceConnection {
         if (bound) ime.unbindService(this);
         bound = false;
         toggle.setText(" 翻訳 OFF ");
-        preview.setText("タップで翻訳を開始 • 言語は補助アプリで設定");
+        preview.setText(HINT);
     }
 
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {
         if (!enabled || active != this) return;
+        if (name == null || !ime.getPackageName().equals(name.getPackageName())) {
+            stop();
+            preview.setText("翻訳を開始できませんでした");
+            return;
+        }
         remote = new Messenger(binder);
         preview.setText("入力すると翻訳 • 訳をタップで置換");
         poll();
+    }
+
+    private void openSettings() {
+        if (!isUserUnlocked(ime)) {
+            preview.setText("端末のロックを解除してから設定を開いてください");
+            return;
+        }
+        Intent intent = new Intent(ime, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            ime.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            preview.setText("設定を開けませんでした");
+        }
+    }
+
+    private static boolean isUserUnlocked(Context context) {
+        UserManager users = context.getSystemService(UserManager.class);
+        return users == null || users.isUserUnlocked();
     }
 
     @Override public void onServiceDisconnected(ComponentName name) {

@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.UserManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,6 +44,13 @@ import java.util.regex.Pattern;
  *
  * <p>Public entry points are {@link #installed(Context)}, {@link #start(Context)},
  * {@link #retry(Context)}, {@link #kick(Context)} and {@link #status(Context)}.
+ *
+ * <p>Network access is limited to the fixed GitHub releases API and HTTPS asset
+ * URLs. Typed text never enters this class, and the download is not trusted until
+ * its size and SHA-256 have been verified and it has been copied into private
+ * storage. The model and bookkeeping live in credential-encrypted storage, so
+ * callers guard on {@link #isUserUnlocked(Context)} and never read that storage
+ * before the user unlocks the device.
  */
 public final class Models {
     public static final String MODEL_FILE = "model.p3q";
@@ -123,6 +131,12 @@ public final class Models {
         return new File(context.getFilesDir(), MODEL_FILE);
     }
 
+    /** True while credential-encrypted storage is available to the current user. */
+    static boolean isUserUnlocked(Context context) {
+        UserManager users = context.getSystemService(UserManager.class);
+        return users == null || users.isUserUnlocked();
+    }
+
     /** Starts discovery and (if not already active) a background download. */
     public static void start(Context context) {
         final Context app = context.getApplicationContext();
@@ -141,6 +155,9 @@ public final class Models {
      */
     public static void kick(Context context) {
         Context app = context.getApplicationContext();
+        if (!isUserUnlocked(app)) {
+            return;
+        }
         SharedPreferences sp = prefs(app);
         if (isActive(sp) && sp.getLong(K_ID, 0L) > 0L) {
             ModelInstallJobService.schedule(app, 0L);
@@ -149,6 +166,10 @@ public final class Models {
 
     /** Current UI state. Reads only local SharedPreferences and the DownloadManager. */
     public static Status status(Context context) {
+        if (!isUserUnlocked(context)) {
+            return new Status(State.FAILED, -1, 0, -1L,
+                "端末のロックを解除してください。", "", "", "", false, "", false);
+        }
         SharedPreferences sp = prefs(context);
         String phase = sp.getString(K_PHASE, PHASE_IDLE);
         boolean installed = installed(context).isFile();
@@ -206,10 +227,14 @@ public final class Models {
     }
 
     static boolean isCurrentDownload(Context context, long id) {
-        return id > 0L && prefs(context).getLong(K_ID, 0L) == id;
+        return id > 0L && isUserUnlocked(context)
+            && prefs(context).getLong(K_ID, 0L) == id;
     }
 
     static boolean isPending(Context context) {
+        if (!isUserUnlocked(context)) {
+            return false;
+        }
         SharedPreferences sp = prefs(context);
         return isActive(sp) && sp.getLong(K_ID, 0L) > 0L;
     }
@@ -221,6 +246,9 @@ public final class Models {
     static boolean handlePending(Context context) {
         Context app = context.getApplicationContext();
         synchronized (LOCK) {
+            if (!isUserUnlocked(app)) {
+                return true;
+            }
             SharedPreferences sp = prefs(app);
             long id = sp.getLong(K_ID, 0L);
             if (id <= 0L || !isActive(sp)) {
@@ -247,6 +275,9 @@ public final class Models {
     }
 
     private static void begin(Context app, boolean force) {
+        if (!isUserUnlocked(app)) {
+            return;
+        }
         synchronized (LOCK) {
             SharedPreferences sp = prefs(app);
             if (isActive(sp) && !force) {
@@ -619,7 +650,8 @@ public final class Models {
             }
             String name = asset.optString("name", "");
             long size = asset.optLong("size", -1L);
-            if (!name.endsWith(".p3q") || size <= 0L) {
+            String modelUrl = asset.optString("browser_download_url", "");
+            if (!name.endsWith(".p3q") || size <= 0L || !isHttps(modelUrl)) {
                 continue;
             }
             JSONObject checksum = null;
@@ -631,7 +663,7 @@ public final class Models {
                 }
             }
             String checksumUrl = checksum == null ? "" : checksum.optString("browser_download_url", "");
-            if (checksumUrl.isEmpty()) {
+            if (!isHttps(checksumUrl)) {
                 continue;
             }
             if (first == null) {
@@ -660,7 +692,7 @@ public final class Models {
                 }
                 String lower = asset.optString("name", "").toLowerCase(Locale.US);
                 String url = asset.optString("browser_download_url", "");
-                if (lower.contains("license") && !url.isEmpty()) {
+                if (lower.contains("license") && isHttps(url)) {
                     license = url;
                     break;
                 }
@@ -686,6 +718,9 @@ public final class Models {
     }
 
     private static String getText(String url, int maxBytes, String accept) throws Exception {
+        if (!isHttps(url)) {
+            throw new IOException("HTTPS が必要です。");
+        }
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
@@ -714,6 +749,18 @@ public final class Models {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    private static boolean isHttps(String url) {
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(url);
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 }

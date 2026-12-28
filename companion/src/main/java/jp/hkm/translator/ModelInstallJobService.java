@@ -11,6 +11,10 @@ import android.content.Context;
  * Verifies and atomically installs the completed model download even when the
  * activity is gone. If the transfer is still running the job re-arms itself; the
  * completion receiver normally wakes it immediately when DownloadManager finishes.
+ *
+ * <p>Storage is credential-encrypted, so a job that runs during direct boot only
+ * polls until the user has unlocked the device. It never reads prefs or files
+ * before that point.
  */
 public final class ModelInstallJobService extends JobService {
     private static final int JOB_ID = 0x484B4D31; // "HK M1"
@@ -35,9 +39,9 @@ public final class ModelInstallJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
-            boolean keepPolling = false;
+            boolean keepPolling;
             try {
-                keepPolling = Models.handlePending(this);
+                keepPolling = !Models.isUserUnlocked(this) || Models.handlePending(this);
             } finally {
                 jobFinished(params, false);
             }
@@ -50,6 +54,8 @@ public final class ModelInstallJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        return Models.isPending(this);
+        // Models.isPending reads credential-encrypted prefs. While locked, ask
+        // the scheduler to retry instead of risking that read.
+        return !Models.isUserUnlocked(this) || Models.isPending(this);
     }
 }

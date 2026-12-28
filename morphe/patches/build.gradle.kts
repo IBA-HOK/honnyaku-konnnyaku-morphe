@@ -15,7 +15,7 @@ group = "jp.hkm"
 patches {
     about {
         name = "Honnyaku Konnyaku Patches"
-        description = "Patches for Gboard that add a translation bar backed by the jp.hkm.translator companion app."
+        description = "Standalone HKM Keyboard with an embedded microPLaMo translation bar."
         source = "https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe"
         author = "hokutoi"
         contact = "https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/issues"
@@ -42,7 +42,18 @@ animalsniffer {
     sourceSets = emptyList()
 }
 
+val runtimeDir = rootProject.file("../companion")
+val fetchEngine by tasks.registering(Exec::class) {
+    commandLine("bash", runtimeDir.resolve("fetch-engine.sh"))
+}
+
 tasks {
+    processResources {
+        dependsOn(fetchEngine)
+        from(runtimeDir.resolve("src/main/jniLibs/arm64-v8a/libplamo3_nano.so")) {
+            into("hkm")
+        }
+    }
     val patchesFile = jar.flatMap { it.archiveFile }
 
     register<JavaExec>("generatePatchesList") {

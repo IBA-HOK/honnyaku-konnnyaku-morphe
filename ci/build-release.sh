@@ -19,13 +19,10 @@ grep -Fq 'certificate SHA-256 digest: f0fd6c5b410f25cb25c3b53346c8972fae30f8ee74
 grep -Fq 'certificate SHA-256 digest: 7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053' "$tmp/signers"
 
 ./tests/run.sh
-./companion/build.sh --unsigned
 (cd morphe && ./gradlew --no-daemon buildAndroid)
 patch=build/unsigned/translate-bar.mpp
 cp morphe/patches/build/libs/patches-1.0.0.mpp "$patch"
 ./tests/patch.sh "$tmp/morphe.jar" "$patch"
 java -Xmx5g -jar "$tmp/morphe.jar" patch --unsigned -p "$patch" -o "$tmp/patched.apk" "$tmp/stock.apk"
-"$bt/aapt2" dump xmltree "$tmp/patched.apk" --file AndroidManifest.xml > "$tmp/manifest"
-grep -Fq '"jp.hkm.translator"' "$tmp/manifest"
-"$bt/zipalign" -f -P 16 4 "$tmp/patched.apk" build/unsigned/gboard.apk
-cp companion/build/hkm-translator-unsigned.apk build/unsigned/translator.apk
+"$bt/zipalign" -f -P 16 4 "$tmp/patched.apk" build/unsigned/hkm-keyboard.apk
+python3 tests/standalone.py "$tmp/stock.apk" build/unsigned/hkm-keyboard.apk

@@ -12,7 +12,11 @@ printf '%s\n' '<resources><string name="app_name">Synthetic IME</string></resour
 cat > AndroidManifest.xml <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.google.android.inputmethod.latin" android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+    <permission android:name="com.google.android.inputmethod.latin.TEST" android:protectionLevel="signature"/>
+    <uses-permission android:name="com.google.android.inputmethod.latin.TEST"/>
+    <queries><provider android:authorities="example.external.provider"/></queries>
     <application android:label="@string/app_name">
+        <provider android:name="example.Provider" android:exported="false" android:readPermission="com.google.android.inputmethod.latin.TEST" android:authorities="com.google.android.inputmethod.latin;com.google.android.inputmethod.latin.fileprovider"/>
         <service android:name="com.android.inputmethod.latin.LatinIME" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
         </service>
@@ -46,6 +50,17 @@ from pathlib import Path
 lines = Path('disassembly.txt').read_text().splitlines()
 for method in ['show', 'hide']:
     assert any('invoke-static' in l and 'TranslateBar' in l and method in l for l in lines), method
-assert 'jp.hkm.translator' in Path('manifest.txt').read_text()
-print('Verified injected calls and companion package visibility')
+# The minimal input DEX has neither package literal. Seeing one here means the
+# injected code still tries to contact the companion or trusts the stock IME.
+for old_id in ['jp.hkm.translator', 'com.google.android.inputmethod.latin']:
+    assert not any('const-string' in l and f'"{old_id}"' in l for l in lines), old_id
+assert any('const-class' in l and 'Ljp/hkm/translator/TranslationService;' in l for l in lines)
+manifest = Path('manifest.txt').read_text()
+assert 'package="jp.hkm.gboard"' in manifest
+assert '"jp.hkm.gboard;jp.hkm.gboard.fileprovider"' in manifest
+assert '"example.external.provider"' in manifest
+assert sum('"jp.hkm.gboard.TEST"' in line for line in manifest.splitlines()) == 3
+assert 'com.google.android.inputmethod.latin.TEST' not in manifest
+assert 'jp.hkm.translator.MainActivity' in manifest
+print('Verified injected calls, independent identity and private permissions')
 PY

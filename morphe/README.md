@@ -1,7 +1,6 @@
 # Honnyaku Konnyaku Morphe patches
 
-Morphe patch bundle that adds a translation bar to Gboard and connects it to the
-separately installed `jp.hkm.translator` companion app.
+This patch creates a standalone **HKM Keyboard** APK with embedded translation.
 
 ## What the patch does
 
@@ -20,16 +19,16 @@ There is one patch, **Translate bar**, in the `jp.hkm.patches.gboard` package.
    The patch fails with an explicit error if no concrete `InputMethodService` subclass or no
    usable show/hide lifecycle method is found.
 
-2. **Companion package visibility.**
-   The patched `AndroidManifest.xml` gets
-   `<queries><package android:name="jp.hkm.translator"/></queries>` (inserted before
-   `<application>` if no `<queries>` element exists). This is the least-privilege Android 11+
-   package-visibility declaration needed for the extension's `bindService()` call. No
-   `QUERY_ALL_PACKAGES` permission is added.
+2. **Separate app identity.** The input is `com.google.android.inputmethod.latin`.
+   The output is `jp.hkm.gboard`, with its own provider authorities, custom permissions,
+   launcher and IME label. The original component class names are preserved. The launcher
+   opens model and language settings; the translation service is not exported.
 
 3. **Extension.**
    `extendWith("extensions/extension.mpe")` merges the compiled extension into the patched APK.
-   The extension entry points are:
+   The `companion/` directory provides Java sources for this extension, not a second APK.
+   Gradle verifies and bundles the ARM64 engine in the MPP. The patch adds it to the
+   target APK's `lib/arm64-v8a/` directory. The extension entry points are:
 
    ```text
    extensions/extension/src/main/java/jp/hkm/bridge/TranslateBar.java
@@ -46,7 +45,7 @@ Requirements:
 - Android SDK with platform `android-35` and build-tools `36.0.0`. The extension module pins
   `compileSdk = 35` and `buildToolsVersion = "36.0.0"` because AGP 9.5.3 requires build-tools
   36.0.0 or newer.
-- Network access on the first build for Gradle and Maven dependencies.
+- Network access on the first build for Gradle, Maven and microPLaMo; Bash, curl, unzip, sha256sum.
 
 ```bash
 export JAVA_HOME=/path/to/jdk-21
@@ -76,8 +75,8 @@ To keep Gradle from downloading missing SDK components, add
 ## Applying
 
 Load `patches/build/libs/patches-1.0.0.mpp` in Morphe Desktop or Morphe Manager, select the
-Gboard APK (`com.google.android.inputmethod.latin`), and enable **Translate bar**. The patched
-Gboard must be installed alongside the `jp.hkm.translator` companion app.
+ARM64 Gboard APK (`com.google.android.inputmethod.latin`), and enable **Translate bar**.
+Install only the resulting HKM Keyboard APK. See the [root README](../README.md).
 
 ## Limits and notes
 
@@ -86,10 +85,7 @@ Gboard must be installed alongside the `jp.hkm.translator` companion app.
   verified on a device with this patch yet.
 - The hooks are inserted at method entry, not at method exit. If a future Gboard version
   creates or replaces its input view after `onStartInputView` returns, `show` may run too early.
-- The extension is compiled and kept, but the bar's runtime behavior and the companion
-  `bindService()` handshake require device testing with a patched Gboard and the companion app.
-- Only the exact `jp.hkm.translator` package is made visible. Additional companion components
-  would need more `<queries>` entries.
+- Translation is available after unlocking the device and installing the model.
 - The Morphe Gradle plugin 2.3.1 depends on AGP 9.5.3, which requires Android SDK
   build-tools **36.0.0 or newer** even though the extension compiles against platform 35.
   With only build-tools 35.0.0 installed, the build fails before compilation.

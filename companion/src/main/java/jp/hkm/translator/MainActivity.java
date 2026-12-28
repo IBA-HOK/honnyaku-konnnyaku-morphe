@@ -11,8 +11,11 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -26,9 +29,10 @@ import android.widget.Toast;
 import java.util.Locale;
 
 /**
- * Settings screen for the companion app: shows the model license, starts the
- * background download, shows progress and offers retry. No XML resources are
- * needed so the activity can be built with the minimal dependency-free APK build.
+ * Settings screen embedded in the patched keyboard: shows the model license,
+ * starts the background download, shows progress and offers retry, and opens
+ * Android's input method settings or picker without switching the IME itself.
+ * No XML resources are needed so the activity stays dependency-free.
  */
 public final class MainActivity extends Activity {
     private static final long POLL_MS = 500L;
@@ -37,6 +41,7 @@ public final class MainActivity extends Activity {
     private static final int COLOR_LINK = Color.parseColor("#0B57D0");
     private static final int COLOR_OK = Color.parseColor("#2E6B34");
     private static final int COLOR_ERROR = Color.parseColor("#B3261E");
+    private static final int COLOR_BACKGROUND = Color.WHITE;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poller = new Runnable() {
@@ -56,17 +61,34 @@ public final class MainActivity extends Activity {
     private Spinner sourceSpinner;
     private Spinner targetSpinner;
     private Models.Status status;
+    private boolean uiBuilt;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Gboard's theme is not a contract for this screen; use the fixed light
+        // palette this programmatic UI is designed for.
+        setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
         setTitle("翻訳設定");
-        buildUi();
+        if (Models.isUserUnlocked(this)) {
+            buildUi();
+        } else {
+            showLockedUi();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (!Models.isUserUnlocked(this)) {
+            if (uiBuilt) {
+                showLockedUi();
+            }
+            return;
+        }
+        if (!uiBuilt) {
+            buildUi();
+        }
         Models.kick(this);
         handler.removeCallbacks(poller);
         handler.post(poller);
@@ -81,6 +103,7 @@ public final class MainActivity extends Activity {
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setBackgroundColor(COLOR_BACKGROUND);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int padding = dp(20);
@@ -93,11 +116,14 @@ public final class MainActivity extends Activity {
 
         TextView intro = text(
             "端末内で多言語翻訳（53言語＋やさしい日本語）を行うためのモデルです。\n"
-                + "モデルサイズは約 480 MiB です。Wi-Fi 環境でのダウンロードを推奨します。",
+                + "モデルサイズは約 480 MiB です。Wi-Fi 環境でのダウンロードを推奨します。\n"
+                + "翻訳は端末内で行われ、入力した文章は送信しません。この画面は、"
+                + "モデルの配布情報の確認とダウンロードのためにだけ GitHub へ接続します。",
             14, false, COLOR_MUTED);
         add(intro, 10);
 
         addLanguageSettings();
+        addKeyboardSettings();
 
         TextView license = text(
             "ライセンス: PLaMo Community License（タップで表示）", 14, false, COLOR_LINK);
@@ -130,6 +156,85 @@ public final class MainActivity extends Activity {
             refresh();
         });
         add(retryButton, 8);
+        uiBuilt = true;
+    }
+
+    private void addKeyboardSettings() {
+        add(text("キーボード", 17, true, COLOR_TEXT), 24);
+        add(text(
+            "このキーボードを有効にして、使用中のキーボードに設定してください。"
+                + "入力方法は自動では切り替わりません。",
+            13, false, COLOR_MUTED), 6);
+
+        Button settingsButton = new Button(this);
+        settingsButton.setAllCaps(false);
+        settingsButton.setText("Android の入力方法設定を開く");
+        settingsButton.setOnClickListener(v -> openInputMethodSettings());
+        add(settingsButton, 10);
+
+        Button pickerButton = new Button(this);
+        pickerButton.setAllCaps(false);
+        pickerButton.setText("キーボードを選択");
+        pickerButton.setOnClickListener(v -> showInputMethodPicker());
+        add(pickerButton, 8);
+    }
+
+    private void openInputMethodSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "入力方法の設定を開けません", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showInputMethodPicker() {
+        InputMethodManager imm =
+            (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm == null) {
+            Toast.makeText(this, "キーボードの選択を開けません", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            imm.showInputMethodPicker();
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "キーボードの選択を開けません", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showLockedUi() {
+        uiBuilt = false;
+        handler.removeCallbacks(poller);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BACKGROUND);
+        int padding = dp(24);
+        root.setPadding(padding, padding, padding, padding);
+
+        TextView message = text(
+            "端末のロックを解除してから設定を開いてください。", 16, false, COLOR_TEXT);
+        message.setGravity(Gravity.CENTER);
+        root.addView(message, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button retry = new Button(this);
+        retry.setAllCaps(false);
+        retry.setText("再読み込み");
+        retry.setOnClickListener(v -> reloadAfterUnlock());
+        root.addView(retry, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
+    }
+
+    private void reloadAfterUnlock() {
+        if (!Models.isUserUnlocked(this)) {
+            Toast.makeText(this, "端末のロックを解除してから再試行してください",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        buildUi();
+        Models.kick(this);
+        handler.removeCallbacks(poller);
+        handler.post(poller);
     }
 
     private void addLanguageSettings() {
@@ -315,9 +420,9 @@ public final class MainActivity extends Activity {
         if (s.tag == null || s.tag.isEmpty()) {
             return "";
         }
-        StringBuilder b = new StringBuilder("Release: ").append(s.tag);
+        StringBuilder b = new StringBuilder("リリース: ").append(s.tag);
         if (s.prerelease) {
-            b.append(" (prerelease)");
+            b.append("（プレリリース）");
         }
         if (s.asset != null && !s.asset.isEmpty()) {
             b.append('\n').append(s.asset);
@@ -329,7 +434,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle("モデルをダウンロード")
             .setMessage(
-                "PLaMo-3-Translate-0.8B モデル（約 480 MiB）を端末にダウンロードします。\n\n"
+                "PLaMo-3-Translate-0.8B モデル（約 480 MiB）を GitHub から端末にダウンロードします。\n\n"
                     + "本モデルは PLaMo Community License に従います。"
                     + "ダウンロードを続けると、ライセンスに同意したものとみなされます。\n\n"
                     + "ダウンロードはアプリを閉じても継続し、完了後に SHA-256 を検証してから"
@@ -346,8 +451,13 @@ public final class MainActivity extends Activity {
     private void openLicense() {
         String url = status != null && status.licenseUrl != null && !status.licenseUrl.isEmpty()
             ? status.licenseUrl : Models.LICENSE_URL;
+        Uri uri = Uri.parse(url);
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            Toast.makeText(this, "ライセンスの URL を開けません", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException e) {
             Toast.makeText(this, "ブラウザが見つかりません", Toast.LENGTH_SHORT).show();
         }

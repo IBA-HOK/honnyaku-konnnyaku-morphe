@@ -6,9 +6,11 @@ import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.patch.resourceFile
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import jp.hkm.patches.shared.Constants.COMPATIBILITY_GBOARD
+import jp.hkm.patches.shared.Constants.GBOARD_PACKAGE_NAME
 import org.w3c.dom.Element
 
 private const val INPUT_METHOD_SERVICE_TYPE = "Landroid/inputmethodservice/InputMethodService;"
@@ -16,7 +18,8 @@ private const val EXTENSION_CLASS_TYPE = "Ljp/hkm/bridge/TranslateBar;"
 private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SERVICE_TYPE)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
 
-private const val COMPANION_PACKAGE = "jp.hkm.translator"
+private const val APP_ID = "jp.hkm.gboard"
+private const val APP_LABEL = "HKM Keyboard"
 private const val ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"
 
 private const val ON_START_INPUT_VIEW = "onStartInputView"
@@ -37,7 +40,7 @@ private data class LifecycleHook(
 @Suppress("unused")
 val translateBarPatch = patch(
     name = "Translate bar",
-    description = "Adds a translation bar above the Gboard keyboard that talks to the jp.hkm.translator companion app.",
+    description = "Installs HKM Keyboard alongside Gboard with on-device translation and model settings.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)
@@ -46,7 +49,12 @@ val translateBarPatch = patch(
 
     execute {
         installLifecycleHooks()
-        declareCompanionPackageVisibility()
+        configureStandaloneKeyboard()
+        val library = resourceFile("lib/arm64-v8a/libplamo3_nano.so", false)
+        library.parentFile.mkdirs()
+        val engine = LifecycleHook::class.java.getResourceAsStream("/hkm/libplamo3_nano.so")
+            ?: error("Missing ARM64 microPLaMo library in patch bundle")
+        engine.use { input -> library.outputStream().use { input.copyTo(it) } }
     }
 }
 
@@ -174,39 +182,89 @@ private fun ClassDef.declaresVoidInstanceMethod(
         method.implementation != null
 }
 
-/**
- * Android 11+ package visibility: the IME binds to the companion app's TranslationService.
- * Declaring the package in `<queries>` is enough and avoids the QUERY_ALL_PACKAGES permission.
- */
-private fun declareCompanionPackageVisibility() {
+private fun Element.android(key: String) = getAttributeNS(ANDROID_NAMESPACE, key)
+    .ifEmpty { getAttribute("android:$key") }
+
+private fun Element.attr(key: String, value: String) =
+    setAttributeNS(ANDROID_NAMESPACE, "android:$key", value)
+
+private fun Element.append(tag: String, name: String? = null): Element =
+    ownerDocument.createElement(tag).also {
+        if (name != null) it.attr("name", name)
+        appendChild(it)
+    }
+
+private fun configureStandaloneKeyboard() {
     document("AndroidManifest.xml").use { document ->
         val manifest = document.documentElement
-        val queries = manifest.childElements("queries").firstOrNull()
-            ?: document.createElement("queries").also { created ->
-                val application = manifest.childElements("application").firstOrNull()
-                if (application == null) {
-                    manifest.appendChild(created)
-                } else {
-                    manifest.insertBefore(created, application)
+        check(manifest.getAttribute("package") == GBOARD_PACKAGE_NAME)
+        val app = manifest.childElements("application").single()
+        manifest.setAttribute("package", APP_ID)
+        // This is a user-installed IME, not a replacement for a system keyboard.
+        manifest.removeAttribute("coreApp")
+        manifest.childElements("original-package").forEach { manifest.removeChild(it) }
+        manifest.childElements("uses-sdk").forEach { sdk ->
+            val minSdk = sdk.android("minSdkVersion").toIntOrNull() ?: return@forEach
+            if (minSdk < 28) sdk.attr("minSdkVersion", "28")
+        }
+        app.attr("label", APP_LABEL)
+        app.attr("allowBackup", "false")
+        val permissions = manifest.childElements("permission").associate {
+            val name = it.android("name")
+            name to "$APP_ID.${name.removePrefix("$GBOARD_PACKAGE_NAME.")}"
+        }
+        // Only rename identities owned by this app. Never rewrite Java class names or
+        // platform permissions such as BIND_INPUT_METHOD and BIND_JOB_SERVICE.
+        val elements = document.getElementsByTagName("*")
+        for (i in 0 until elements.length) {
+            val e = elements.item(i) as Element
+            if (e.tagName == "permission" || e.tagName.startsWith("uses-permission")) {
+                permissions[e.android("name")]?.let { e.attr("name", it) }
+            }
+            for (key in listOf("permission", "readPermission", "writePermission")) {
+                permissions[e.android(key)]?.let { e.attr(key, it) }
+            }
+            // A provider in <queries> belongs to another app, not this APK.
+            if (e.tagName == "provider" && e.parentNode == app) {
+                val authorities = e.android("authorities").split(';').joinToString(";") {
+                    if (it == GBOARD_PACKAGE_NAME) APP_ID else "$APP_ID.${it.removePrefix("$GBOARD_PACKAGE_NAME.")}"
+                }
+                e.attr("authorities", authorities)
+            }
+            if (e.android("permission") == "android.permission.BIND_INPUT_METHOD") e.attr("label", APP_LABEL)
+            if (e.android("taskAffinity").isNotEmpty()) e.attr("taskAffinity", "$APP_ID.settings")
+            if (e.android("host") == "deeplink.$GBOARD_PACKAGE_NAME") e.attr("host", "deeplink.$APP_ID")
+        }
+        // Keep the original settings components, but provide just one home-screen entry.
+        for (activity in app.childElements("activity") + app.childElements("activity-alias")) {
+            for (filter in activity.childElements("intent-filter")) {
+                if (filter.childElements("category").any { it.android("name") == "android.intent.category.LAUNCHER" }) {
+                    activity.removeChild(filter)
                 }
             }
-
-        val alreadyDeclared = queries.childElements("package").any { element ->
-            element.androidNameAttribute() == COMPANION_PACKAGE
         }
-        if (!alreadyDeclared) {
-            queries.appendChild(
-                document.createElement("package").also { element ->
-                    element.setAttributeNS(ANDROID_NAMESPACE, "android:name", COMPANION_PACKAGE)
-                }
-            )
+        if (manifest.childElements("uses-permission").none { it.android("name") == "android.permission.INTERNET" }) {
+            manifest.append("uses-permission", "android.permission.INTERNET")
+        }
+        app.append("activity", "jp.hkm.translator.MainActivity").apply {
+            attr("exported", "true")
+            attr("theme", "@android:style/Theme.Material.Light.NoActionBar")
+            append("intent-filter").apply {
+                append("action", "android.intent.action.MAIN")
+                append("category", "android.intent.category.LAUNCHER")
+            }
+        }
+        app.append("service", "jp.hkm.translator.TranslationService").attr("exported", "false")
+        app.append("service", "jp.hkm.translator.ModelInstallJobService").apply {
+            attr("exported", "true")
+            attr("permission", "android.permission.BIND_JOB_SERVICE")
+        }
+        app.append("receiver", "jp.hkm.translator.ModelDownloadReceiver").apply {
+            attr("exported", "true")
+            append("intent-filter").append("action", "android.intent.action.DOWNLOAD_COMPLETE")
         }
     }
 }
-
-private fun Element.androidNameAttribute(): String? =
-    getAttributeNS(ANDROID_NAMESPACE, "name").takeIf(String::isNotBlank)
-        ?: getAttribute("android:name").takeIf(String::isNotBlank)
 
 private fun Element.childElements(localName: String): List<Element> {
     val children = mutableListOf<Element>()
