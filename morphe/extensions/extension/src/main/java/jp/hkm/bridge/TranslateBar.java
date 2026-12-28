@@ -418,7 +418,7 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         remote = new Messenger(binder);
-        preview.setText(ui("入力すると自動で訳に置き換えます", "Auto-replaces with translation"));
+        preview.setText(ui("入力して少し待つ • 訳をタップで置換", "Type and pause • Tap to apply"));
         poll();
     }
 
@@ -503,10 +503,8 @@ public final class TranslateBar implements ServiceConnection {
                 || !allowed(ime.getCurrentInputEditorInfo())) return true;
         String text = m.getData().getString("text", "");
         if (m.what == 1 && text != null && !text.isEmpty()) {
-            if (!commitResult(text)) {
-                result = text;
-                preview.setText(text);
-            }
+            result = text;
+            preview.setText(text);
         } else {
             result = "";
             preview.setText(text);
