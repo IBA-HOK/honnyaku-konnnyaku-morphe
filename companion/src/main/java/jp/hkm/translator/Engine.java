@@ -1,0 +1,193 @@
+package jp.hkm.translator;
+
+import dev.plamo3nano.Plamo3Native;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+
+/**
+ * Local Japanese/English translation backed by microPLaMo's {@code libplamo3_nano.so}
+ * (upstream release v2.0, arm64-v8a). Run {@code companion/fetch-engine.sh} once to
+ * place the native library in {@code src/main/jniLibs/arm64-v8a/}.
+ *
+ * <p>The engine is lazy: the first successful call to {@link #translate} opens the
+ * model, and later calls reuse that model if the same file is passed. Calling
+ * {@link #translate} with a different model (or a replaced file) closes the old
+ * context and opens the new one. {@link #translate} is synchronized so a single
+ * {@code Engine} instance can be shared between threads; the upstream native engine
+ * does not allow concurrent calls on one open context.
+ *
+ * <p>{@link #cancel()} is deliberately not synchronized: callers may use it from
+ * another thread to interrupt an in-flight translation. The current decode stops at
+ * the next generated token and {@link #translate} returns the text produced so far.
+ */
+public final class Engine {
+    /**
+     * Context size used for every open. 2048 is the middle of upstream's RAM-adaptive
+     * range and keeps the KV cache small enough for lower-memory arm64 devices.
+     */
+    private static final int MAX_CONTEXT = 2048;
+
+    /**
+     * The upstream Android app always opens with four threads (one per big core on
+     * the devices it targets); using fewer would leave CPU performance unused.
+     */
+    private static final int NUM_THREADS = 4;
+
+    /** Inputs at or below this many UTF-16 chars get a bounded generation budget. */
+    private static final int SHORT_INPUT_MAX_CHARS = 96;
+
+    /** Upper bound for generated tokens on a short input. */
+    private static final int SHORT_INPUT_MAX_NEW_TOKENS = 96;
+
+    private long handle;
+    private String loadedPath;
+    private long loadedLength;
+    private long loadedLastModified;
+
+    /**
+     * Incremented by {@link #cancel()}. A translation only emits tokens while this
+     * still equals the value captured when it started.
+     */
+    private volatile long generation;
+
+    /**
+     * Translates {@code text} using the microPLaMo {@code .p3q} model at {@code model}.
+     *
+     * @param model      converted microPLaMo model file (for example a downloaded
+     *                   {@code PLaMo-3-Translate-0.8B-q4-full.p3q})
+     * @param text       source text
+     * @param toJapanese {@code true} to translate English to Japanese (polite form);
+     *                   {@code false} to translate Japanese to English
+     * @return the translated text
+     * @throws IllegalArgumentException if {@code model} or {@code text} is null
+     * @throws IOException              if the model cannot be opened or the native
+     *                                  translation fails
+     */
+    public synchronized String translate(File model, String text, boolean toJapanese) throws Exception {
+        if (model == null) {
+            throw new IllegalArgumentException("model == null");
+        }
+        if (text == null) {
+            throw new IllegalArgumentException("text == null");
+        }
+
+        final String path = model.getAbsolutePath();
+        ensureModelLoaded(model, path);
+
+        final StringBuilder result = new StringBuilder(text.length() + 64);
+        final String srcLang = toJapanese ? "en" : "ja";
+        final String tgtLang = toJapanese ? "ja" : "en";
+        final String form = toJapanese ? "polite" : "";
+        // Keep short, interactive inputs from generating or looping indefinitely.
+        final int maxNewTokens =
+            text.length() <= SHORT_INPUT_MAX_CHARS ? SHORT_INPUT_MAX_NEW_TOKENS : 0;
+        final long startGeneration = generation;
+
+        final String summary;
+        try {
+            summary = Plamo3Native.nativeTranslate(
+                handle,
+                text,
+                srcLang,
+                tgtLang,
+                form,
+                /* 0 means fill the remaining context (upstream default) */ maxNewTokens,
+                new Plamo3Native.TokenCallback() {
+                    @Override
+                    public boolean onToken(String piece) {
+                        if (generation != startGeneration) {
+                            return true; // Superseded: stop producing stale output.
+                        }
+                        if (piece != null) {
+                            result.append(piece);
+                        }
+                        return false;
+                    }
+                }
+            );
+        } catch (LinkageError error) {
+            throw new IOException(
+                "microPLaMo native library is unavailable; run companion/fetch-engine.sh "
+                    + "and rebuild so libplamo3_nano.so is packaged for arm64-v8a",
+                error
+            );
+        }
+
+        if (summary == null || summary.startsWith("ERROR(")) {
+            throw new IOException("microPLaMo translation failed: " + summary);
+        }
+        return result.toString();
+    }
+
+    /**
+     * Stops the translation currently running on this engine at the next generated
+     * token. This method is intentionally not synchronized so it can be called from
+     * another thread, for example when a newer request supersedes the in-flight one.
+     * A call made before a translation starts does not cancel that later translation.
+     */
+    public void cancel() {
+        generation++;
+    }
+
+    /**
+     * Releases the native model context. Safe to call more than once. A later call to
+     * {@link #translate} opens its model again lazily.
+     */
+    public synchronized void close() {
+        final long oldHandle = handle;
+        handle = 0L;
+        loadedPath = null;
+        loadedLength = 0L;
+        loadedLastModified = 0L;
+        if (oldHandle != 0L) {
+            try {
+                Plamo3Native.nativeClose(oldHandle);
+            } catch (LinkageError ignored) {
+                // The library is already gone; there is nothing left to release.
+            }
+        }
+    }
+
+    private void ensureModelLoaded(File model, String path) throws Exception {
+        final long length = model.length();
+        final long lastModified = model.lastModified();
+        if (handle != 0L
+            && path.equals(loadedPath)
+            && length == loadedLength
+            && lastModified == loadedLastModified) {
+            return;
+        }
+
+        if (!model.isFile()) {
+            throw new FileNotFoundException("microPLaMo model not found: " + path);
+        }
+        if (!model.canRead()) {
+            throw new IOException("microPLaMo model is not readable: " + path);
+        }
+
+        close();
+
+        final long newHandle;
+        try {
+            newHandle = Plamo3Native.nativeOpen(path, MAX_CONTEXT, NUM_THREADS);
+        } catch (LinkageError error) {
+            throw new IOException(
+                "microPLaMo native library is unavailable; run companion/fetch-engine.sh "
+                    + "and rebuild so libplamo3_nano.so is packaged for arm64-v8a",
+                error
+            );
+        }
+        if (newHandle == 0L) {
+            throw new IOException(
+                "microPLaMo could not load model (not a supported .p3q file?): " + path
+            );
+        }
+
+        handle = newHandle;
+        loadedPath = path;
+        loadedLength = length;
+        loadedLastModified = lastModified;
+    }
+}

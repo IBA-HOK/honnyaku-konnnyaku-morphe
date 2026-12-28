@@ -1,0 +1,14 @@
+### Morphe
+# Private key that signs the patches file
+morphe-signing.key
+
+### Gradle
+.gradle
+**/build/
+!src/**/build/
+local.properties
+*.apk
+
+### IDE
+.idea/
+*.iml
