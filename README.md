@@ -18,6 +18,8 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 
 **Updating from v0.3.0:** v0.3.0 placed the bar inside Gboard's `inputArea`, which could draw it at the top of the screen where Gboard's touch region excluded it. v0.3.1 draws a separate non-focusable overlay anchored to the keyboard's top inset and extends Gboard's touch region. Install the new APK over v0.3.0 (`adb install -r hkm-keyboard.apk`); your model download and language settings are kept.
 
+**v0.3.2 (crash fix):** v0.3.1 could crash the keyboard because it called WindowManager `addView`/`updateViewLayout` synchronously inside `onComputeInsets`. Window updates now run from a posted main-thread task, and every hook entry point catches `Throwable` so a translation-bar failure cannot bring down the keyboard process. Install over any earlier HKM Keyboard release (`adb install -r hkm-keyboard.apk`); model and settings are kept. If the keyboard still fails to open, capture logs and share them: `adb logcat -c` then open the keyboard and run `adb logcat -d AndroidRuntime:E *:S`.
+
 **Coming from v0.2.0?** This is a new app, not an in-place update. Download the model again and set your languages in HKM Keyboard. After testing, you can remove the old translator app. Do not uninstall official Gboard. If you previously replaced it with the old modified build, that build still occupies the official package name; HKM Keyboard does not restore or modify it.
 
 ### Privacy and limits
@@ -41,6 +43,8 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
    バーの **×** でその入力欄での表示を閉じられます。全画面抽出モード、キーボード上に十分な空間がない横画面、パスワード・数値欄では表示されません。
 
 **v0.3.0 からの更新：** v0.3.0 は Gboard 内部の `inputArea` にバーを追加するため、画面上部に表示されタッチ領域外となって操作できない問題がありました。v0.3.1 ではキーボードの上端座標に独立したオーバーレイを置き、Gboard のタッチ領域を拡張する方式に修正しました。同じ署名のまま上書きインストールできます（`adb install -r hkm-keyboard.apk`）。ダウンロード済みモデルと言語設定は引き継がれます。
+
+**v0.3.2（起動クラッシュの修正）：** v0.3.1 では `onComputeInsets` の実行中に WindowManager の `addView` / `updateViewLayout` を直接呼んでいたため、再入的なレイアウト処理でキーボードのプロセスが落ちる可能性がありました。ウィンドウ操作は `Handler.post` 経由で判定処理の外側に実行するよう変更し、すべてのフック入口で `Throwable` を捕捉するようにしました。キーボードが開かなくても端末側の別キーボードや公式 Gboard に切り替えられるので、v0.3.2 APK を `adb install -r hkm-keyboard.apk`（または通常のインストール）で上書きしてください。モデルと設定は残ります。それでも起動しない場合は、`adb logcat -c` の後にキーボードを開き、`adb logcat -d AndroidRuntime:E *:S` の出力を共有してください。
 
 **v0.2.0 からの移行：** 旧版への上書きではなく、新規インストールです。保存領域が異なるため、HKM Keyboard でモデルを再取得し、言語を設定してください。動作確認後、旧補助アプリは削除できます。公式 Gboard は削除不要です。以前に旧パッチ版を公式版の代わりに入れた場合、旧パッチ版は公式版と同じパッケージ名のままです。新版の導入だけでは公式版に戻りません。
 

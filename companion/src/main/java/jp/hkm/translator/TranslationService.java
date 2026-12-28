@@ -79,7 +79,7 @@ public final class TranslationService extends Service {
                 String result = engine.translate(model, text, sourceLang, targetLang).trim();
                 if (generation != request) return; // cancelled native decodes can yield partial text
                 reply(client, id, !result.isEmpty(), result.isEmpty() ? "訳がありません" : result);
-            } catch (Exception | LinkageError e) {
+            } catch (Throwable e) {
                 reply(client, id, false, "翻訳失敗 • モデルと空きメモリを確認してください");
             }
         });

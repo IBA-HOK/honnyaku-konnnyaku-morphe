@@ -43,6 +43,10 @@ public final class TranslateBar implements ServiceConnection {
     private final TextView toggle, preview, original;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound;
+    private boolean overlaySyncQueued, wantOverlay;
+    private int appliedTop = -1, appliedWidth = -1;
+    private int overlayTop, overlayWidth, overlayBarH;
+    private final Runnable overlaySyncRunnable = this::applyOverlayState;
     private Messenger remote;
     private int revision;
     private String source = "", result = "";
@@ -63,37 +67,49 @@ public final class TranslateBar implements ServiceConnection {
         }
     }
 
-    /** Hooked into onStartInputView. A new field clears any manual dismissal. */
+    /** Hooked into onStartInputView. A new field clears any manual dismissal. Never throws into the IME. */
     public static void onStartInput(InputMethodService ime) {
-        dismissed = false;
-        show(ime);
+        try {
+            dismissed = false;
+            show(ime);
+        } catch (Throwable ignored) {
+            active = null;
+        }
     }
 
     /** Hooked into onWindowShown. Idempotent while already attached. */
     public static void show(InputMethodService ime) {
-        if (ime == null || dismissed) return;
-        if (active != null) {
-            if (active.ime == ime) return;
-            hide(active.ime);
+        try {
+            if (ime == null || dismissed) return;
+            if (active != null) {
+                if (active.ime == ime) return;
+                hide(active.ime);
+            }
+            if (!allowed(ime.getCurrentInputEditorInfo())) return;
+            active = new TranslateBar(ime);
+        } catch (Throwable ignored) {
+            active = null;
         }
-        if (!allowed(ime.getCurrentInputEditorInfo())) return;
-        active = new TranslateBar(ime);
     }
 
     /** Hooked into onWindowHidden / onFinishInputView / onFinishInput. */
     public static void hide(InputMethodService ime) {
-        TranslateBar bar = active;
-        if (bar == null || bar.ime != ime) return;
-        active = null;
-        bar.dispose();
+        try {
+            TranslateBar bar = active;
+            if (bar == null || bar.ime != ime) return;
+            active = null;
+            bar.dispose();
+        } catch (Throwable ignored) { }
     }
 
     /** Hooked at every return of onComputeInsets, after Gboard's own computation. */
     public static void onInsets(InputMethodService ime, InputMethodService.Insets insets) {
-        TranslateBar bar = active;
-        if (bar == null || bar.ime != ime || insets == null) return;
-        if (Looper.myLooper() != Looper.getMainLooper()) return;
-        bar.syncOverlay(insets);
+        try {
+            TranslateBar bar = active;
+            if (bar == null || bar.ime != ime || insets == null) return;
+            if (Looper.myLooper() != Looper.getMainLooper()) return;
+            bar.computeInsetsOnly(insets);
+        } catch (Throwable ignored) { }
     }
 
     private TranslateBar(InputMethodService ime) {
@@ -148,8 +164,12 @@ public final class TranslateBar implements ServiceConnection {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
     }
 
-    /** Position above the keyboard and extend Gboard's touchable region. Never touches Gboard views. */
-    private void syncOverlay(InputMethodService.Insets insets) {
+    /**
+     * Runs inside onComputeInsets during the window's traversal. Only Insets fields
+     * are written here; WindowManager view operations are deferred via Handler.post
+     * so no re-entrant window relayout or traversal exception can occur.
+     */
+    private void computeInsetsOnly(InputMethodService.Insets insets) {
         try {
             View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
             boolean safeWindow = decor != null
@@ -164,53 +184,93 @@ public final class TranslateBar implements ServiceConnection {
                 keyboardTop = insets.touchableRegion.getBounds().top;
             }
             int width = decor != null && decor.getWidth() > 0 ? decor.getWidth() : row.getResources().getDisplayMetrics().widthPixels;
-            // Safety: never place the bar at the very top of the screen or on tiny landscape remnants.
             int top = keyboardTop - barH;
             if (!safeWindow || keyboardTop <= 0 || top < dp(48) || barH <= 0) {
-                removeOverlay();
+                wantOverlay = false;
+                scheduleOverlaySync();
                 if (!allowed(ime.getCurrentInputEditorInfo()) && enabled) stop();
                 return;
             }
 
-            lp.token = decor.getWindowToken();
-            lp.width = width;
-            lp.height = barH;
-            lp.x = 0;
-            lp.y = top;
-            if (!added) {
-                if (row.getParent() == null) {
-                    wm.addView(row, lp);
-                    added = true;
-                }
-            } else {
-                wm.updateViewLayout(row, lp);
-            }
+            wantOverlay = true;
+            overlayTop = top;
+            overlayWidth = width;
+            overlayBarH = barH;
 
             insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             insets.touchableRegion.union(new Rect(0, top, width, keyboardTop));
             insets.contentTopInsets = top;
             insets.visibleTopInsets = Math.min(insets.visibleTopInsets > 0 ? insets.visibleTopInsets : top, top);
-        } catch (RuntimeException e) {
-            removeOverlay();
+            scheduleOverlaySync();
+        } catch (Throwable t) {
+            wantOverlay = false;
+            scheduleOverlaySync();
         }
     }
 
-    private void removeOverlay() {
-        if (!added && row.getParent() == null) return;
+    private void scheduleOverlaySync() {
+        if (overlaySyncQueued) return;
+        overlaySyncQueued = true;
+        main.post(overlaySyncRunnable);
+    }
+
+    /** Runs outside traversal. Coalesced to at most one pending task. */
+    private void applyOverlayState() {
+        overlaySyncQueued = false;
         try {
-            wm.removeViewImmediate(row);
-        } catch (RuntimeException ignored) {
-            try {
-                if (row.getParent() instanceof ViewGroup) ((ViewGroup) row.getParent()).removeView(row);
-            } catch (RuntimeException ignoredAgain) { }
+            if (active != this) {
+                removeOverlayNow();
+                return;
+            }
+            if (!wantOverlay) {
+                removeOverlaySafe();
+                return;
+            }
+            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+            if (decor == null || decor.getWindowToken() == null || !ime.getWindow().isShowing()) {
+                removeOverlayNow();
+                return;
+            }
+            lp.token = decor.getWindowToken();
+            lp.width = overlayWidth;
+            lp.height = overlayBarH;
+            lp.x = 0;
+            lp.y = overlayTop;
+            if (!added || row.getParent() == null) {
+                row.setVisibility(View.VISIBLE);
+                wm.addView(row, lp);
+                added = true;
+            } else if (overlayTop != appliedTop || overlayWidth != appliedWidth || row.getVisibility() != View.VISIBLE) {
+                row.setVisibility(View.VISIBLE);
+                wm.updateViewLayout(row, lp);
+            }
+            appliedTop = overlayTop;
+            appliedWidth = overlayWidth;
+        } catch (Throwable t) {
+            removeOverlaySafe();
         }
+    }
+
+    private void removeOverlayNow() {
+        try {
+            if (row.getParent() != null) wm.removeViewImmediate(row);
+        } catch (Throwable ignored) { }
         added = false;
+        appliedTop = -1;
+        appliedWidth = -1;
+    }
+
+    private void removeOverlaySafe() {
+        try { row.setVisibility(View.GONE); } catch (Throwable ignored) { }
+        removeOverlayNow();
     }
 
     private void dispose() {
         stop();
-        removeOverlay();
-        row.removeAllViews();
+        wantOverlay = false;
+        main.removeCallbacks(overlaySyncRunnable);
+        overlaySyncQueued = false;
+        removeOverlaySafe();
     }
 
     private void start() {
@@ -293,14 +353,16 @@ public final class TranslateBar implements ServiceConnection {
         if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) { stop(); return; }
         int generation = revision;
         READS.execute(() -> {
-            String next = readLine(ic);
+            String next = "";
+            try { next = readLine(ic); } catch (Throwable ignored) { }
+            final String line = next;
             main.post(() -> {
                 if (!enabled || active != this || generation != revision) return;
                 if (ic != ime.getCurrentInputConnection() || !allowed(ime.getCurrentInputEditorInfo())) {
                     stop();
                     return;
                 }
-                update(ic, next);
+                update(ic, line);
             });
         });
     }
@@ -338,6 +400,14 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void apply() {
+        try {
+            applyInternal();
+        } catch (Throwable ignored) {
+            preview.setText("この欄では置換できません");
+        }
+    }
+
+    private void applyInternal() {
         InputConnection ic = ime.getCurrentInputConnection();
         if (result.isEmpty() || ic == null || ic != connection || !allowed(ime.getCurrentInputEditorInfo())
                 || !source.equals(readLine(ic))) return;
