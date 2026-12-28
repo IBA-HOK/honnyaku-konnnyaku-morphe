@@ -47,7 +47,8 @@ public final class TranslateBar implements ServiceConnection {
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
     private final PopupWindow popup;
-    private final TextView toggle, preview, original, srcBtn, tgtBtn;
+    private final Switch toggle;
+    private final TextView preview, original, srcBtn, tgtBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound, wantOverlay;
     private int appliedTop = -1, appliedWidth = -1;
@@ -135,8 +136,21 @@ public final class TranslateBar implements ServiceConnection {
         leftCol.addView(srcBtn, new LinearLayout.LayoutParams(-1, 0, 1));
         leftCol.addView(tgtBtn, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        toggle = label(ui(" 翻訳 ", " Translate "), COLOR_TEXT);
-        toggle.setTextSize(13);
+        toggle = new Switch(ime);
+        toggle.setText(ui("翻訳", "Translate"));
+        toggle.setTextSize(12);
+        toggle.setTextColor(COLOR_TEXT);
+        toggle.setSwitchPadding(dp(4));
+        toggle.setPadding(dp(4), 0, dp(4), 0);
+        android.content.res.ColorStateList thumbTint = new android.content.res.ColorStateList(
+            new int[][]{ new int[]{android.R.attr.state_checked}, new int[0] },
+            new int[]{ 0xff85ebdb, 0xffd0d5dd });
+        android.content.res.ColorStateList trackTint = new android.content.res.ColorStateList(
+            new int[][]{ new int[]{android.R.attr.state_checked}, new int[0] },
+            new int[]{ 0xff2f7d78, 0xff596273 });
+        toggle.setThumbTintList(thumbTint);
+        toggle.setTrackTintList(trackTint);
+        toggle.setChecked(false);
         TextView settings = label(ui(" 設定 ", " Settings "), COLOR_TEXT);
         settings.setTextSize(13);
         TextView close = label("×", COLOR_MUTED);
@@ -162,7 +176,11 @@ public final class TranslateBar implements ServiceConnection {
         popup.setClippingEnabled(false);
         popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
 
-        toggle.setOnClickListener(v -> { if (enabled) stop(); else start(); });
+        toggle.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked != enabled) {
+                if (checked) start(); else stop();
+            }
+        });
         preview.setOnClickListener(v -> { if (!enabled) start(); else apply(); });
         settings.setOnClickListener(v -> openSettings());
         close.setOnClickListener(v -> { dismissed = true; hide(ime); });
@@ -337,8 +355,7 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         enabled = true;
-        toggle.setText(ui(" 翻訳中 ", " Translating "));
-        toggle.setTextColor(COLOR_ACCENT);
+        toggle.setChecked(true);
         preview.setText(ui("接続中…", "Connecting…"));
         Intent intent = new Intent(ime, TranslationService.class);
         try { bound = ime.bindService(intent, this, Context.BIND_AUTO_CREATE); }
@@ -362,8 +379,7 @@ public final class TranslateBar implements ServiceConnection {
             try { ime.unbindService(this); } catch (RuntimeException ignored) { }
         }
         bound = false;
-        toggle.setText(ui(" 翻訳 ", " Translate "));
-        toggle.setTextColor(COLOR_TEXT);
+toggle.setChecked(false);
         preview.setText(hint());
     }
 
