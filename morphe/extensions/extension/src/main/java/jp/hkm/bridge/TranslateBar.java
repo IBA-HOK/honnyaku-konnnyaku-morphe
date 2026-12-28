@@ -51,6 +51,7 @@ public final class TranslateBar implements ServiceConnection {
     private final TextView preview, original, srcBtn, tgtBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound, wantOverlay;
+    private final Runnable pollRunnable = this::poll;
     private int appliedTop = -1, appliedWidth = -1;
     private int overlayTop, overlayWidth, overlayBarH;
     private int tickCount;
@@ -97,6 +98,7 @@ public final class TranslateBar implements ServiceConnection {
             active = new TranslateBar(ime);
             active.schedulePopupSync();
             Log.i(TAG, "bar instance created");
+            if (active.prefs().getBoolean("enabled", false)) active.start();
         } catch (Throwable t) {
             Log.w(TAG, "show failed", t);
             active = null;
@@ -188,6 +190,8 @@ public final class TranslateBar implements ServiceConnection {
 
         toggle.setOnCheckedChangeListener((btn, checked) -> {
             lbl.setTextColor(checked ? COLOR_ACCENT : COLOR_TEXT);
+            if (syncingSwitch) return;
+            prefs().edit().putBoolean("enabled", checked).apply();
             if (checked != enabled) {
                 if (checked) start(); else stop();
             }
@@ -264,7 +268,7 @@ public final class TranslateBar implements ServiceConnection {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
     }
 
-    private boolean popupShowing, measuringInsets;
+    private boolean popupShowing, measuringInsets, syncingSwitch;
     private int appliedPopupY = Integer.MIN_VALUE;
     private int targetPopupY = -1;
     private final InputMethodService.Insets tmpInsets = new InputMethodService.Insets();
@@ -363,14 +367,22 @@ public final class TranslateBar implements ServiceConnection {
         } catch (Throwable ignored) { }
     }
 
+    private android.content.SharedPreferences prefs() {
+        return ime.getSharedPreferences("hkm_translate_prefs", Context.MODE_PRIVATE);
+    }
+
+    private void syncSwitch(boolean on) {
+        syncingSwitch = true;
+        try { toggle.setChecked(on); } catch (Throwable ignored) { } finally { syncingSwitch = false; }
+    }
+
     private void start() {
         if (!isUserUnlocked(ime)) {
-            stop();
             preview.setText(ui("端末のロックを解除してください", "Please unlock the device"));
             return;
         }
         enabled = true;
-        toggle.setChecked(true);
+        syncSwitch(true);
         preview.setText(ui("接続中…", "Connecting…"));
         Intent intent = new Intent(ime, TranslationService.class);
         try { bound = ime.bindService(intent, this, Context.BIND_AUTO_CREATE); }
@@ -383,7 +395,7 @@ public final class TranslateBar implements ServiceConnection {
 
     private void stop() {
         enabled = false;
-        main.removeCallbacksAndMessages(null);
+        main.removeCallbacks(pollRunnable);
         revision++;
         remote = null;
         connection = null;
@@ -394,7 +406,7 @@ public final class TranslateBar implements ServiceConnection {
             try { ime.unbindService(this); } catch (RuntimeException ignored) { }
         }
         bound = false;
-toggle.setChecked(false);
+        syncSwitch(false);
         preview.setText(hint());
     }
 
@@ -406,7 +418,7 @@ toggle.setChecked(false);
             return;
         }
         remote = new Messenger(binder);
-        preview.setText(ui("入力して少し待つ • 訳をタップで置換", "Type and pause • Tap to replace"));
+        preview.setText(ui("入力すると自動で訳に置き換えます", "Auto-replaces with translation"));
         poll();
     }
 
@@ -437,23 +449,31 @@ toggle.setChecked(false);
     }
 
     private void poll() {
-        if (!enabled || active != this) return;
-        InputConnection ic = ime.getCurrentInputConnection();
-        if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) { stop(); return; }
-        int generation = revision;
-        READS.execute(() -> {
-            String next = "";
-            try { next = readLine(ic); } catch (Throwable ignored) { }
-            final String line = next;
-            main.post(() -> {
-                if (!enabled || active != this || generation != revision) return;
-                if (ic != ime.getCurrentInputConnection() || !allowed(ime.getCurrentInputEditorInfo())) {
-                    stop();
-                    return;
-                }
-                update(ic, line);
+        try {
+            if (!enabled || active != this) return;
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) {
+                // Keep translation mode ON; just wait for an eligible field.
+                connection = null;
+                source = "";
+                result = "";
+                return;
+            }
+            final int generation = revision;
+            final InputConnection icRef = ic;
+            READS.execute(() -> {
+                String next = "";
+                try { next = readLine(icRef); } catch (Throwable ignored) { }
+                final String line = next;
+                main.post(() -> {
+                    if (!enabled || active != this || generation != revision) return;
+                    if (icRef != ime.getCurrentInputConnection() || !allowed(ime.getCurrentInputEditorInfo())) return;
+                    update(icRef, line);
+                });
             });
-        });
+        } finally {
+            if (enabled && active == this) main.postDelayed(pollRunnable, 200);
+        }
     }
 
     private void update(InputConnection ic, String next) {
@@ -465,9 +485,8 @@ toggle.setChecked(false);
             original.setText(next);
             original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
             preview.setText(next.isEmpty() ? ui("短い単語・文を入力してください", "Type a short phrase") : ui("翻訳中…", "Translating…"));
-            if (!next.isEmpty()) main.postDelayed(() -> request(id), 300);
+            if (!next.trim().isEmpty()) main.postDelayed(() -> request(id), 280);
         }
-        main.postDelayed(this::poll, 180);
     }
 
     private void request(int id) {
@@ -483,40 +502,67 @@ toggle.setChecked(false);
         if (active != this || !enabled || m.arg1 != revision || connection != ime.getCurrentInputConnection()
                 || !allowed(ime.getCurrentInputEditorInfo())) return true;
         String text = m.getData().getString("text", "");
-        result = m.what == 1 ? text : "";
-        preview.setText(text);
+        if (m.what == 1 && text != null && !text.isEmpty()) {
+            if (!commitResult(text)) {
+                result = text;
+                preview.setText(text);
+            }
+        } else {
+            result = "";
+            preview.setText(text);
+        }
         return true;
     }
 
     private void apply() {
         try {
-            applyInternal();
+            if (!result.isEmpty()) commitResult(result);
         } catch (Throwable ignored) {
             preview.setText(ui("この欄では置換できません", "Cannot replace here"));
         }
     }
 
-    private void applyInternal() {
-        InputConnection ic = ime.getCurrentInputConnection();
-        if (result.isEmpty() || ic == null || ic != connection || !allowed(ime.getCurrentInputEditorInfo())
-                || !source.equals(readLine(ic))) return;
-        ExtractedTextRequest req = new ExtractedTextRequest();
-        req.hintMaxChars = 256;
-        ExtractedText e = ic.getExtractedText(req, 0);
-        if (e == null || e.selectionStart != e.selectionEnd || e.selectionStart < 0) {
-            preview.setText(ui("この欄では置換できません", "Cannot replace here")); return;
-        }
-        int end = e.startOffset + e.selectionEnd;
-        if (end < source.length()) return;
-        ic.beginBatchEdit();
+    /** Commits translation directly into the input box while keeping translation mode ON. */
+    private boolean commitResult(String translation) {
         try {
-            ic.finishComposingText();
-            if (!ic.setSelection(end - source.length(), end)) return;
-            CharSequence selected = ic.getSelectedText(0);
-            if (selected != null && source.contentEquals(selected)) {
-                if (ic.commitText(Source.replace(source, result), 1)) stop();
-                else ic.setSelection(end, end);
-            } else ic.setSelection(end, end);
-        } finally { ic.endBatchEdit(); }
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (translation == null || translation.isEmpty() || ic == null || ic != connection
+                    || !allowed(ime.getCurrentInputEditorInfo())) return false;
+            // Never overwrite text if the user typed something else while translation was running.
+            if (!source.equals(readLine(ic))) return false;
+            ExtractedTextRequest req = new ExtractedTextRequest();
+            req.hintMaxChars = 256;
+            ExtractedText e = ic.getExtractedText(req, 0);
+            if (e == null || e.selectionStart != e.selectionEnd || e.selectionStart < 0) return false;
+            int end = e.startOffset + e.selectionEnd;
+            if (end < source.length()) return false;
+            ic.beginBatchEdit();
+            try {
+                ic.finishComposingText();
+                if (!ic.setSelection(end - source.length(), end)) return false;
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel == null || !source.contentEquals(sel)) {
+                    ic.setSelection(end, end);
+                    return false;
+                }
+                String committed = Source.replace(source, translation);
+                if (!ic.commitText(committed, 1)) {
+                    ic.setSelection(end, end);
+                    return false;
+                }
+                // Mark committed text as already processed so poll() does not re-translate it back.
+                connection = ic;
+                source = committed;
+                result = "";
+                original.setText(committed);
+                original.setVisibility(committed.isEmpty() ? View.GONE : View.VISIBLE);
+                preview.setText(translation);
+                return true;
+            } finally {
+                ic.endBatchEdit();
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 }
