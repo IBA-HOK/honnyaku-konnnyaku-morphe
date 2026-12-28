@@ -28,7 +28,7 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 
 ## 日本語
 
-HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーはキーボードの予測変換の帯の位置に表示されるため、DiscordやMuseのように入力欄が上に動くだけのアプリでも入力欄に被さりません変換中（未確定の文字列がある間）はバーが自動で退いて変換候補の帯を隠さないため、翻訳をOFFにせず通常どおり変換できます。確定すると翻訳ONのままバーが戻ります。「×」で現在の欄では非表示にもできます。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
+HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーは変換候補の帯を隠さず、その上側に配置します。同時にIMEが報告するコンテンツ上端をバー分だけ上に広げるため、DiscordやMuseのようなアプリも入力欄をバーの上まで持ち上げます。バーも変換候補も隠さず両方使えます。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
 
 ### インストールする APK は1つだけ
 
