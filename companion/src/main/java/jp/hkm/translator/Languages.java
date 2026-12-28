@@ -86,6 +86,27 @@ public final class Languages {
         {"uz", "ウズベク語"}
     };
 
+    /** Language display name in the UI language (English default, Japanese when UI is Japanese). */
+    public static String displayLabel(String code, boolean jaUi) {
+        if (code == null || code.isEmpty() || AUTO.equals(code)) return jaUi ? "自動検出" : "Auto";
+        if ("ja-easy".equals(code)) return jaUi ? "やさしい日本語" : "Easy Japanese";
+        if ("zh-hans".equals(code)) return jaUi ? "中国語（簡体）" : "Chinese (Simplified)";
+        if ("zh-hant".equals(code)) return jaUi ? "中国語（繁体）" : "Chinese (Traditional)";
+        String name = new java.util.Locale(code).getDisplayLanguage(
+            jaUi ? java.util.Locale.JAPANESE : java.util.Locale.ENGLISH);
+        return name.isEmpty() ? code : name;
+    }
+
+    /** Compact label for the keyboard bar dropdown buttons. */
+    public static String shortLabel(String code) {
+        if (code == null || code.isEmpty() || AUTO.equals(code)) return "自動";
+        if ("zh-hans".equals(code)) return "中国(簡)";
+        if ("zh-hant".equals(code)) return "中国(繁)";
+        if ("ja-easy".equals(code)) return "日(易)";
+        String label = label(code).replace("（簡体）", "").replace("（繁体）", "");
+        return label.length() > 4 ? label.substring(0, 4) : label;
+    }
+
     private Languages() {}
 
     /** Number of concrete languages (excluding auto). */

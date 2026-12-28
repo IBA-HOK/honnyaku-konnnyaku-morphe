@@ -4,13 +4,13 @@
 
 ## English
 
-HKM Keyboard is an unofficial Android keyboard based on Gboard with a live translation bar powered by [microPLaMo](https://github.com/IBA-HOK/microPLaMo). It uses its own app ID (`jp.hkm.gboard`), so you can keep official Gboard (`com.google.android.inputmethod.latin`) installed and switch between them. The two-line preview is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
+HKM Keyboard is an unofficial Android keyboard based on Gboard with a live translation bar powered by [microPLaMo](https://github.com/IBA-HOK/microPLaMo). It uses its own app ID (`jp.hkm.gboard`), so you can keep official Gboard (`com.google.android.inputmethod.latin`) installed and switch between them. The bar is drawn over the keyboard’s suggestion strip so it never covers your app’s text box (Discord, Muse, Chrome, etc.); tapping **×** restores suggestions. The two-line preview is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
 
 ### Install a single APK
 
 1. Use an ARM64 Android 9+ test device with at least 1 GiB free for model installation. Keep a working keyboard enabled.
 2. Download **[hkm-keyboard.apk](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest/download/hkm-keyboard.apk)** from [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest), check its hash against `SHA256SUMS`, then install it. **No companion app or manual patching is needed.** The `.mpp` is for builders only.
-3. Open **HKM Keyboard**. Set **翻訳元（入力）** (source) and **翻訳先（出力）** (target). The default is **Auto → English**. Choose a specific source if detection is unreliable for short words. The 53 languages and Easy Japanese use one model. Settings are saved automatically.
+3. Open **HKM Keyboard**. Set **翻訳元（入力）** (source) and **翻訳先（出力）** (target). The default target is **Japanese** on Japanese-locale devices and **English** on other devices (source: **Auto**). Choose a specific source if detection is unreliable for short words. The 53 languages and Easy Japanese use one model. Settings are saved automatically.
 4. Read the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en). If you agree, tap **モデルをダウンロード**. When the transfer starts, you can close the app. Reopen it to check for **モデルはインストール済みです。** (Installed). If needed, check storage and connectivity and tap **再試行** (Retry).
 5. Tap **Android の入力方法設定を開く** to enable **HKM Keyboard** in system settings. Return to the app and tap **キーボードを選択** to select it. Use the keyboard picker to switch back to Gboard. The **設定** button on the translation bar reopens the app.
 6. In a notes app tap **翻訳** on the bar above the keyboard to enable translation. Type `こんにちは` or `bonjour` and pause. The upper line shows the original and the lower line shows the translation. The first request loads the model. Tap the translation to replace the line up to the cursor and turn translation off. Some editors support preview only.
@@ -22,19 +22,19 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 
 ### Privacy and limits
 
-- Translation is off by default. When enabled it reads the current line before the cursor, including existing text, up to 96 UTF-16 units. Longer lines, selections, passwords, numeric and no-learning fields are skipped. Apps can mislabel fields; avoid sensitive input.
+- Translation is off by default. When enabled it reads the current line before the cursor, including existing text, up to 96 UTF-16 units. Longer lines, selections, passwords, numeric and no-learning (e.g. incognito) fields are skipped. URL/search bars in Chrome are included (except Incognito). Apps can mislabel fields; avoid sensitive input.
 - Translation runs locally. The extension does not store typing history or change the underlying keyboard's own network settings. The model installer uses the [microPLaMo releases API](https://github.com/IBA-HOK/microPLaMo/releases), preferring stable `.p3q` assets with a matching SHA-256 sidecar, falling back to prereleases. Android DownloadManager downloads the model (currently ~480 MiB); a background job verifies it before installation. Mobile data is allowed; Wi-Fi is recommended.
 - Experimental: APK structure and signatures are checked, not installation or runtime on a physical device. Google-dependent features, floating and split layouts may not work. Gboard's own startup signature check is disabled so the re-signed keyboard can run; Google Play Services may refuse some Google-account cloud features for the unofficial signature.
 
 ## 日本語
 
-HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
+HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーはキーボードの予測変換の帯の位置に表示されるため、DiscordやMuseのように入力欄が上に動くだけのアプリでも入力欄に被さりません（表示中は予測変換の帯を隠します。「×」で消すと元に戻ります）。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
 
 ### インストールする APK は1つだけ
 
 1. Android 9 以上の ARM64 テスト端末で、モデルのインストール用に 1 GiB 以上の空き容量を用意します。現在使えるキーボードは有効にしたままにしてください。
 2. [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest) から **[hkm-keyboard.apk](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest/download/hkm-keyboard.apk)** を取得し、`SHA256SUMS` と照合してインストールします。**補助アプリも手動パッチも不要**です。`.mpp` は自分でパッチを適用する人向けです。
-3. **HKM Keyboard** を開き、**翻訳元（入力）** と **翻訳先（出力）** を選びます。初期値は **自動検出 → 英語** です。短い単語を誤判定する場合は翻訳元を指定してください。53言語と「やさしい日本語」を同じモデルで使えます。設定は自動保存されます。
+3. **HKM Keyboard** を開き、**翻訳元（入力）** と **翻訳先（出力）** を選びます。初期値は翻訳元 **自動検出**、翻訳先は日本語環境なら **日本語**・それ以外なら **英語** です。短い単語を誤判定する場合は翻訳元を指定してください。53言語と「やさしい日本語」を同じモデルで使えます。設定は自動保存されます。
 4. [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) に同意できる場合は **モデルをダウンロード** をタップします。転送が始まれば画面を閉じてもかまいません。開き直して **モデルはインストール済みです。** と表示されれば準備完了です。失敗時は空き容量と通信を確認し **再試行** をタップしてください。
 5. **Android の入力方法設定を開く** をタップし、**HKM Keyboard** を有効にします。アプリに戻って **キーボードを選択** から HKM Keyboard を選びます。入力中はキーボード切り替えボタンで公式 Gboard に戻せます。翻訳バーの **設定** からもアプリを開けます。
 6. メモアプリなどでキーボード上のバーにある **翻訳** をタップして翻訳を有効にし、`こんにちは` や `bonjour` と入力して少し待ちます。上段が原文、下段が訳です。初回はモデルの読み込みに時間がかかります。訳をタップするとカーソル直前の行を置き換え、翻訳が OFF に戻ります。置換できない入力欄ではプレビューのみです。
@@ -46,7 +46,7 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 
 ### プライバシーと制限
 
-- 翻訳は初期状態で OFF です。ON の間は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）を読み取ります。長すぎる行、選択中、パスワード、数値、学習禁止の欄は対象外です。入力先が種類を誤って通知する場合があるため、機密情報には使わないでください。
+- 翻訳は初期状態で OFF です。ON の間は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）を読み取ります。長すぎる行、選択中、パスワード、数値、学習禁止の欄（シークレットモードなど）は対象外です。ChromeのURL・検索窓も対象です（シークレットモードは除く）。入力先が種類を誤って通知する場合があるため、機密情報には使わないでください。
 - 翻訳は端末内で実行します。翻訳機能は入力履歴を保存せず、元のキーボードの通信設定は変更しません。[microPLaMo のリリース](https://github.com/IBA-HOK/microPLaMo/releases) から `.p3q` と対応する `.sha256` を探し、正式版がなければプレリリースを使います。Android DownloadManager で取得し、バックグラウンドで SHA-256 を照合してからインストールします。現在のモデルは約 480 MiB で、モバイル回線でも取得するため Wi-Fi を推奨します。
 - 実験版です。APK の構造と署名は検証していますが、実機でのインストール・動作は未検証です。Google 連携機能、フローティング・分割表示は動作しない可能性があります。非公式署名で起動できるよう Gboard 本体の自己署名チェックは無効化します。そのため署名を検証する Google 関連のクラウド機能は利用できない場合があります。
 

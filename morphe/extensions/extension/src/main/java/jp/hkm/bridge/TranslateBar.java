@@ -9,12 +9,16 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.*;
+import android.view.ContextThemeWrapper;
 import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import jp.hkm.translator.LanguageSettings;
+import jp.hkm.translator.Languages;
 import jp.hkm.translator.MainActivity;
 import jp.hkm.translator.TranslationService;
+import jp.hkm.translator.UiText;
 
 /**
  * Standalone overlay above the keyboard, driven by Gboard's own computed insets.
@@ -30,7 +34,7 @@ public final class TranslateBar implements ServiceConnection {
     private static final int COLOR_TEXT = 0xffffffff;
     private static final int COLOR_MUTED = 0xffb9c9df;
     private static final int COLOR_ACCENT = 0xff85ebdb;
-    private static final String HINT = "タップで翻訳";
+    private String hint() { return ui("タップで翻訳", "Tap to translate"); }
     private static final String TAG = "HkmBar";
 
     private static TranslateBar active;
@@ -43,7 +47,7 @@ public final class TranslateBar implements ServiceConnection {
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
     private final PopupWindow popup;
-    private final TextView toggle, preview, original;
+    private final TextView toggle, preview, original, srcBtn, tgtBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound, wantOverlay;
     private int appliedTop = -1, appliedWidth = -1;
@@ -55,24 +59,14 @@ public final class TranslateBar implements ServiceConnection {
     private InputConnection connection;
 
     private static boolean allowed(EditorInfo info) {
-        if (info == null || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return false;
-        int type = info.inputType;
-        if ((type & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
-        switch (type & InputType.TYPE_MASK_VARIATION) {
-            case InputType.TYPE_TEXT_VARIATION_NORMAL:
-            case InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE:
-            case InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE:
-            case InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT:
-            case InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT:
-                return true;
-            default: return false;
-        }
+        return info != null && Source.isSupportedInputType(info.inputType, info.imeOptions);
     }
 
     /** Hooked into onStartInputView. A new field clears any manual dismissal. Never throws into the IME. */
     public static void onStartInput(InputMethodService ime) {
         try {
             dismissed = false;
+            if (active != null) hide(active.ime);
             show(ime);
         } catch (Throwable t) {
             Log.w(TAG, "onStartInput failed", t);
@@ -119,22 +113,38 @@ public final class TranslateBar implements ServiceConnection {
         row = new LinearLayout(ime);
         row.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
         row.setGravity(Gravity.CENTER_VERTICAL);
-        toggle = label(" 翻訳 ", COLOR_TEXT);
-        TextView settings = label(" 設定 ", COLOR_TEXT);
-        TextView close = label(" × ", COLOR_MUTED);
+
+        LinearLayout leftCol = new LinearLayout(ime);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        srcBtn = label("", COLOR_TEXT);
+        tgtBtn = label("", COLOR_TEXT);
+        srcBtn.setTextSize(11);
+        tgtBtn.setTextSize(11);
+        srcBtn.setGravity(Gravity.CENTER_VERTICAL);
+        tgtBtn.setGravity(Gravity.CENTER_VERTICAL);
+        leftCol.addView(srcBtn, new LinearLayout.LayoutParams(-1, 0, 1));
+        leftCol.addView(tgtBtn, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        toggle = label(ui(" 翻訳 ", " Translate "), COLOR_TEXT);
+        toggle.setTextSize(13);
+        TextView settings = label(ui(" 設定 ", " Settings "), COLOR_TEXT);
+        settings.setTextSize(13);
+        TextView close = label("×", COLOR_MUTED);
+        close.setTextSize(15);
         original = label("", COLOR_MUTED);
         original.setTextSize(11);
-        preview = label(HINT, COLOR_ACCENT);
+        preview = label(hint(), COLOR_ACCENT);
 
         LinearLayout lines = new LinearLayout(ime);
         lines.setOrientation(LinearLayout.VERTICAL);
         lines.setGravity(Gravity.CENTER_VERTICAL);
         lines.addView(original, new LinearLayout.LayoutParams(-1, 0, 1));
         lines.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        row.addView(leftCol, new LinearLayout.LayoutParams(dp(80), -1));
         row.addView(toggle, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
         row.addView(settings, -2, -1);
-        row.addView(close, -2, -1);
+        row.addView(close, new LinearLayout.LayoutParams(dp(26), -1));
         popup = new PopupWindow(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(44), false);
         popup.setFocusable(false);
         popup.setTouchable(true);
@@ -142,13 +152,58 @@ public final class TranslateBar implements ServiceConnection {
         popup.setClippingEnabled(false);
         popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
 
-        close.setMinWidth(dp(36));
-        settings.setMinWidth(dp(44));
-        toggle.setMinWidth(dp(52));
         toggle.setOnClickListener(v -> { if (enabled) stop(); else start(); });
         preview.setOnClickListener(v -> { if (!enabled) start(); else apply(); });
         settings.setOnClickListener(v -> openSettings());
         close.setOnClickListener(v -> { dismissed = true; hide(ime); });
+        srcBtn.setOnClickListener(v -> showLanguageMenu(true, v));
+        tgtBtn.setOnClickListener(v -> showLanguageMenu(false, v));
+        refreshLanguageButtons();
+    }
+
+    private void refreshLanguageButtons() {
+        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(LanguageSettings.source(ime), jaUi()) + "▾");
+        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(LanguageSettings.target(ime), jaUi()) + "▾");
+    }
+
+    private void showLanguageMenu(boolean sourceSelector, View anchor) {
+        try {
+            Context themed = new ContextThemeWrapper(ime, android.R.style.Theme_Material_Light);
+            PopupMenu menu = new PopupMenu(themed, anchor);
+            String[] codes = sourceSelector ? Languages.sourceCodes() : Languages.targetCodes();
+            String[] labels = sourceSelector ? Languages.sourceLabels() : Languages.targetLabels();
+            String current = sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime);
+            for (int i = 0; i < codes.length; i++) {
+                android.view.MenuItem item = menu.getMenu().add(0, i, i, Languages.displayLabel(codes[i], jaUi()));
+                item.setCheckable(true);
+            }
+            menu.getMenu().setGroupCheckable(0, true, true);
+            for (int i = 0; i < codes.length; i++) {
+                if (codes[i].equals(current)) {
+                    android.view.MenuItem item = menu.getMenu().findItem(i);
+                    if (item != null) item.setChecked(true);
+                }
+            }
+            menu.setOnMenuItemClickListener(item -> {
+                int idx = item.getItemId();
+                if (idx >= 0 && idx < codes.length) {
+                    String src = sourceSelector ? codes[idx] : LanguageSettings.source(ime);
+                    String tgt = sourceSelector ? LanguageSettings.target(ime) : codes[idx];
+                    LanguageSettings.save(ime, src, tgt);
+                    refreshLanguageButtons();
+                    preview.setText(ui("言語を変更しました", "Language updated"));
+                    if (enabled) {
+                        revision++;
+                        int id = revision;
+                        if (!source.isEmpty()) main.postDelayed(() -> request(id), 120);
+                    }
+                }
+                return true;
+            });
+            menu.show();
+        } catch (Throwable t) {
+            Log.w(TAG, "language menu failed", t);
+        }
     }
 
     private TextView label(String text, int color) {
@@ -162,6 +217,9 @@ public final class TranslateBar implements ServiceConnection {
         v.setText(text);
         return v;
     }
+
+    private boolean jaUi() { return LanguageSettings.isJaUi(ime); }
+    private String ui(String ja, String en) { return LanguageSettings.ui(ime, ja, en); }
 
     private int dp(float value) {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
@@ -201,14 +259,21 @@ public final class TranslateBar implements ServiceConnection {
             int decorH = decor != null ? decor.getHeight() : 0;
             boolean safe = decor != null && ime.getWindow().isShowing() && decor.getWindowToken() != null
                 && !ime.isFullscreenMode() && allowed(info);
-            int barH = dp(44);
-            int barY = contentTop - barH;
-            if (!safe || contentTop <= 0 || barY < dp(40)) {
+            // Overlay the candidate strip inside the keyboard area instead of floating above
+            // the keyboard. Apps that only pan by keyboard height (Discord, etc.) then never
+            // get their input box covered by the bar.
+            int barH = dp(42);
+            int barY = contentTop;
+            if (!safe || contentTop <= 0 || contentTop > decorH - dp(120)) {
                 if (popupShowing) { popup.dismiss(); popupShowing = false; appliedPopupY = Integer.MIN_VALUE; }
                 if (!allowed(info) && enabled) stop();
                 return;
             }
             int width = decor.getWidth() > 0 ? decor.getWidth() : ViewGroup.LayoutParams.MATCH_PARENT;
+            if (popupShowing && !popup.isShowing()) {
+                popupShowing = false;
+                appliedPopupY = Integer.MIN_VALUE;
+            }
             if (!popupShowing) {
                 popup.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, barY);
                 popupShowing = true;
@@ -235,19 +300,19 @@ public final class TranslateBar implements ServiceConnection {
     private void start() {
         if (!isUserUnlocked(ime)) {
             stop();
-            preview.setText("端末のロックを解除してください");
+            preview.setText(ui("端末のロックを解除してください", "Please unlock the device"));
             return;
         }
         enabled = true;
-        toggle.setText(" 翻訳中 ");
+        toggle.setText(ui(" 翻訳中 ", " Translating "));
         toggle.setTextColor(COLOR_ACCENT);
-        preview.setText("接続中…");
+        preview.setText(ui("接続中…", "Connecting…"));
         Intent intent = new Intent(ime, TranslationService.class);
         try { bound = ime.bindService(intent, this, Context.BIND_AUTO_CREATE); }
         catch (SecurityException ignored) { bound = false; }
         if (!bound) {
             stop();
-            preview.setText("翻訳サービスを開始できませんでした");
+            preview.setText(ui("翻訳サービスを開始できませんでした", "Could not start translation"));
         }
     }
 
@@ -264,26 +329,26 @@ public final class TranslateBar implements ServiceConnection {
             try { ime.unbindService(this); } catch (RuntimeException ignored) { }
         }
         bound = false;
-        toggle.setText(" 翻訳 ");
+        toggle.setText(ui(" 翻訳 ", " Translate "));
         toggle.setTextColor(COLOR_TEXT);
-        preview.setText(HINT);
+        preview.setText(hint());
     }
 
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {
         if (!enabled || active != this) return;
         if (name == null || !ime.getPackageName().equals(name.getPackageName())) {
             stop();
-            preview.setText("翻訳を開始できませんでした");
+            preview.setText(ui("翻訳を開始できませんでした", "Could not start translation"));
             return;
         }
         remote = new Messenger(binder);
-        preview.setText("入力して少し待つ • 訳をタップで置換");
+        preview.setText(ui("入力して少し待つ • 訳をタップで置換", "Type and pause • Tap to replace"));
         poll();
     }
 
     private void openSettings() {
         if (!isUserUnlocked(ime)) {
-            preview.setText("端末のロックを解除してください");
+            preview.setText(ui("端末のロックを解除してください", "Please unlock the device"));
             return;
         }
         hide(ime);
@@ -298,7 +363,7 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     @Override public void onServiceDisconnected(ComponentName name) {
-        if (active == this) { stop(); preview.setText("切断 • タップで再接続"); }
+        if (active == this) { stop(); preview.setText(ui("切断 • タップで再接続", "Disconnected • Tap to retry")); }
     }
 
     private static String readLine(InputConnection ic) {
@@ -335,7 +400,7 @@ public final class TranslateBar implements ServiceConnection {
             int id = ++revision;
             original.setText(next);
             original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-            preview.setText(next.isEmpty() ? "短い単語・文を入力してください" : "翻訳中…");
+            preview.setText(next.isEmpty() ? ui("短い単語・文を入力してください", "Type a short phrase") : ui("翻訳中…", "Translating…"));
             if (!next.isEmpty()) main.postDelayed(() -> request(id), 300);
         }
         main.postDelayed(this::poll, 180);
@@ -363,7 +428,7 @@ public final class TranslateBar implements ServiceConnection {
         try {
             applyInternal();
         } catch (Throwable ignored) {
-            preview.setText("この欄では置換できません");
+            preview.setText(ui("この欄では置換できません", "Cannot replace here"));
         }
     }
 
@@ -375,7 +440,7 @@ public final class TranslateBar implements ServiceConnection {
         req.hintMaxChars = 256;
         ExtractedText e = ic.getExtractedText(req, 0);
         if (e == null || e.selectionStart != e.selectionEnd || e.selectionStart < 0) {
-            preview.setText("この欄では置換できません"); return;
+            preview.setText(ui("この欄では置換できません", "Cannot replace here")); return;
         }
         int end = e.startOffset + e.selectionEnd;
         if (end < source.length()) return;

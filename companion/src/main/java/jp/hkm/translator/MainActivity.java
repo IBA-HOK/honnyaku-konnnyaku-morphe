@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
         // palette this programmatic UI is designed for.
         setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
-        setTitle("翻訳設定");
+        setTitle(ui("翻訳設定", "HKM Keyboard Settings"));
         if (Models.isUserUnlocked(this)) {
             buildUi();
         } else {
@@ -100,6 +100,16 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(poller);
     }
 
+    private boolean jaUi() { return LanguageSettings.isJaUi(this); }
+    private String ui(String ja, String en) { return LanguageSettings.ui(this, ja, en); }
+
+    private String[] labelsFor(boolean source) {
+        String[] codes = source ? Languages.sourceCodes() : Languages.targetCodes();
+        String[] out = new String[codes.length];
+        for (int i = 0; i < codes.length; i++) out[i] = Languages.displayLabel(codes[i], jaUi());
+        return out;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -111,14 +121,11 @@ public final class MainActivity extends Activity {
         scroll.addView(content);
         setContentView(scroll);
 
-        TextView title = text("microPLaMo 翻訳モデル", 22, true, COLOR_TEXT);
+        TextView title = text(ui("microPLaMo 翻訳モデル", "microPLaMo Translation Model"), 22, true, COLOR_TEXT);
         add(title, 0);
 
         TextView intro = text(
-            "端末内で多言語翻訳（53言語＋やさしい日本語）を行うためのモデルです。\n"
-                + "モデルサイズは約 480 MiB です。Wi-Fi 環境でのダウンロードを推奨します。\n"
-                + "翻訳は端末内で行われ、入力した文章は送信しません。この画面は、"
-                + "モデルの配布情報の確認とダウンロードのためにだけ GitHub へ接続します。",
+            ui("端末内で多言語翻訳（53言語＋やさしい日本語）を行うためのモデルです。\nモデルサイズは約 480 MiB です。Wi-Fi 環境でのダウンロードを推奨します。\n翻訳は端末内で行われ、入力した文章は送信しません。この画面は、モデルの配布情報の確認とダウンロードのためにだけ GitHub へ接続します。", "On-device multilingual translation (53 languages + Easy Japanese).\nModel size is ~480 MiB; Wi-Fi download is recommended.\nTranslations run locally and typed text is not sent. GitHub is contacted only to check and download the model."),
             14, false, COLOR_MUTED);
         add(intro, 10);
 
@@ -126,7 +133,7 @@ public final class MainActivity extends Activity {
         addKeyboardSettings();
 
         TextView license = text(
-            "ライセンス: PLaMo Community License（タップで表示）", 14, false, COLOR_LINK);
+            ui("ライセンス: PLaMo Community License（タップで表示）", "License: PLaMo Community License (tap to read)"), 14, false, COLOR_LINK);
         license.setPaintFlags(license.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         license.setOnClickListener(v -> openLicense());
         add(license, 12);
@@ -143,13 +150,13 @@ public final class MainActivity extends Activity {
 
         startButton = new Button(this);
         startButton.setAllCaps(false);
-        startButton.setText("モデルをダウンロード");
+        startButton.setText(ui("モデルをダウンロード", "Download model"));
         startButton.setOnClickListener(v -> confirmDownload());
         add(startButton, 18);
 
         retryButton = new Button(this);
         retryButton.setAllCaps(false);
-        retryButton.setText("再試行");
+        retryButton.setText(ui("再試行", "Retry"));
         retryButton.setVisibility(View.GONE);
         retryButton.setOnClickListener(v -> {
             Models.retry(this);
@@ -160,21 +167,20 @@ public final class MainActivity extends Activity {
     }
 
     private void addKeyboardSettings() {
-        add(text("キーボード", 17, true, COLOR_TEXT), 24);
+        add(text(ui("キーボード", "Keyboard"), 17, true, COLOR_TEXT), 24);
         add(text(
-            "このキーボードを有効にして、使用中のキーボードに設定してください。"
-                + "入力方法は自動では切り替わりません。",
+            ui("このキーボードを有効にして、使用中のキーボードに設定してください。入力方法は自動では切り替わりません。", "Enable this keyboard and select it as your input method. The keyboard does not switch automatically."),
             13, false, COLOR_MUTED), 6);
 
         Button settingsButton = new Button(this);
         settingsButton.setAllCaps(false);
-        settingsButton.setText("Android の入力方法設定を開く");
+        settingsButton.setText(ui("Android の入力方法設定を開く", "Open Android keyboard settings"));
         settingsButton.setOnClickListener(v -> openInputMethodSettings());
         add(settingsButton, 10);
 
         Button pickerButton = new Button(this);
         pickerButton.setAllCaps(false);
-        pickerButton.setText("キーボードを選択");
+        pickerButton.setText(ui("キーボードを選択", "Select keyboard"));
         pickerButton.setOnClickListener(v -> showInputMethodPicker());
         add(pickerButton, 8);
     }
@@ -183,7 +189,7 @@ public final class MainActivity extends Activity {
         try {
             startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "入力方法の設定を開けません", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui("入力方法の設定を開けません", "Cannot open keyboard settings"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -191,13 +197,13 @@ public final class MainActivity extends Activity {
         InputMethodManager imm =
             (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm == null) {
-            Toast.makeText(this, "キーボードの選択を開けません", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui("キーボードの選択を開けません", "Cannot open keyboard picker"), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
             imm.showInputMethodPicker();
         } catch (RuntimeException e) {
-            Toast.makeText(this, "キーボードの選択を開けません", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui("キーボードの選択を開けません", "Cannot open keyboard picker"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -211,14 +217,14 @@ public final class MainActivity extends Activity {
         root.setPadding(padding, padding, padding, padding);
 
         TextView message = text(
-            "端末のロックを解除してから設定を開いてください。", 16, false, COLOR_TEXT);
+            ui("端末のロックを解除してから設定を開いてください。", "Please unlock the device to open settings."), 16, false, COLOR_TEXT);
         message.setGravity(Gravity.CENTER);
         root.addView(message, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Button retry = new Button(this);
         retry.setAllCaps(false);
-        retry.setText("再読み込み");
+        retry.setText(ui("再読み込み", "Reload"));
         retry.setOnClickListener(v -> reloadAfterUnlock());
         root.addView(retry, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -227,7 +233,7 @@ public final class MainActivity extends Activity {
 
     private void reloadAfterUnlock() {
         if (!Models.isUserUnlocked(this)) {
-            Toast.makeText(this, "端末のロックを解除してから再試行してください",
+            Toast.makeText(this, ui("端末のロックを解除してから再試行してください", "Please unlock the device and try again"),
                 Toast.LENGTH_SHORT).show();
             return;
         }
@@ -238,27 +244,25 @@ public final class MainActivity extends Activity {
     }
 
     private void addLanguageSettings() {
-        add(text("翻訳の言語", 17, true, COLOR_TEXT), 24);
+        add(text(ui("翻訳の言語", "Languages"), 17, true, COLOR_TEXT), 24);
         add(text(
-            "キーボードで翻訳するときの入力言語と出力言語です。"
-                + "変更はすぐに保存され、次回起動時も引き継がれます。"
-                + "初期値は「自動検出」→「英語」です。",
+            ui("キーボードで翻訳するときの入力言語と出力言語です。変更はすぐに保存され、次回起動時も引き継がれます。初期値は「自動検出」→ 日本語環境なら「日本語」、それ以外は「英語」です。", "Source and target languages used by the keyboard bar. Choices are saved immediately. Defaults: Auto → English."),
             13, false, COLOR_MUTED), 6);
 
-        add(text("翻訳元（入力）", 13, false, COLOR_MUTED), 14);
+        add(text(ui("翻訳元（入力）", "Source (from)"), 13, false, COLOR_MUTED), 14);
         sourceSpinner = new Spinner(this);
-        sourceSpinner.setPrompt("翻訳元の言語");
+        sourceSpinner.setPrompt(ui("翻訳元の言語", "Source language"));
         ArrayAdapter<String> sourceAdapter = new ArrayAdapter<>(
-            this, android.R.layout.simple_spinner_item, Languages.sourceLabels());
+            this, android.R.layout.simple_spinner_item, labelsFor(true));
         sourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sourceSpinner.setAdapter(sourceAdapter);
         add(sourceSpinner, 4);
 
-        add(text("翻訳先（出力）", 13, false, COLOR_MUTED), 12);
+        add(text(ui("翻訳先（出力）", "Target (to)"), 13, false, COLOR_MUTED), 12);
         targetSpinner = new Spinner(this);
-        targetSpinner.setPrompt("翻訳先の言語");
+        targetSpinner.setPrompt(ui("翻訳先の言語", "Target language"));
         ArrayAdapter<String> targetAdapter = new ArrayAdapter<>(
-            this, android.R.layout.simple_spinner_item, Languages.targetLabels());
+            this, android.R.layout.simple_spinner_item, labelsFor(false));
         targetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         targetSpinner.setAdapter(targetAdapter);
         add(targetSpinner, 4);
@@ -283,8 +287,7 @@ public final class MainActivity extends Activity {
         targetSpinner.setOnItemSelectedListener(listener);
 
         add(text(
-            "「自動検出」は入力された文字から翻訳元の言語を判定します。"
-                + "翻訳先に「自動」は選べません。",
+            ui("「自動検出」は入力された文字から翻訳元の言語を判定します。翻訳先に「自動」は選べません。", "\"Auto\" detects the source language from typed text. Target language cannot be \"Auto\"."),
             12, false, COLOR_MUTED), 6);
     }
 
@@ -321,19 +324,19 @@ public final class MainActivity extends Activity {
 
         switch (s.state) {
             case DISCOVERING:
-                startButton.setText("配布情報を確認中…");
+                startButton.setText(ui("配布情報を確認中…", "Checking…"));
                 break;
             case DOWNLOADING:
-                startButton.setText("ダウンロード中…");
+                startButton.setText(ui("ダウンロード中…", "Downloading…"));
                 break;
             case VERIFYING:
-                startButton.setText("検証中…");
+                startButton.setText(ui("検証中…", "Verifying…"));
                 break;
             case READY:
-                startButton.setText("モデルを再取得（更新）");
+                startButton.setText(ui("モデルを再取得（更新）", "Download again (update)"));
                 break;
             default:
-                startButton.setText("モデルをダウンロード");
+                startButton.setText(ui("モデルをダウンロード", "Download model"));
                 break;
         }
 
@@ -348,29 +351,29 @@ public final class MainActivity extends Activity {
 
         switch (s.state) {
             case DISCOVERING:
-                statusView.setText("配布情報を確認しています…");
+                statusView.setText(ui("配布情報を確認しています…", "Checking release metadata…"));
                 statusView.setTextColor(COLOR_TEXT);
                 break;
             case DOWNLOADING:
                 statusView.setText(s.percent >= 0
-                    ? "モデルをダウンロード中 " + s.percent + "%"
-                    : "モデルをダウンロード中…");
+                    ? ui("モデルをダウンロード中 ", "Downloading model ") + s.percent + "%"
+                    : ui("モデルをダウンロード中…", "Downloading model…"));
                 statusView.setTextColor(COLOR_TEXT);
                 break;
             case VERIFYING:
-                statusView.setText("SHA-256 を検証してインストール中…");
+                statusView.setText(ui("SHA-256 を検証してインストール中…", "Verifying SHA-256 and installing…"));
                 statusView.setTextColor(COLOR_TEXT);
                 break;
             case READY:
-                statusView.setText("モデルはインストール済みです。");
+                statusView.setText(ui("モデルはインストール済みです。", "Model is installed."));
                 statusView.setTextColor(COLOR_OK);
                 break;
             case FAILED:
-                statusView.setText("ダウンロードに失敗しました。");
+                statusView.setText(ui("ダウンロードに失敗しました。", "Download failed."));
                 statusView.setTextColor(COLOR_ERROR);
                 break;
             default:
-                statusView.setText("モデルがインストールされていません。");
+                statusView.setText(ui("モデルがインストールされていません。", "Model is not installed."));
                 statusView.setTextColor(COLOR_TEXT);
                 break;
         }
@@ -381,7 +384,7 @@ public final class MainActivity extends Activity {
         String release = releaseLabel(s);
         switch (s.state) {
             case DISCOVERING:
-                return "最新の .p3q モデルと、それに対応する SHA-256 を確認しています。";
+                return ui("最新の .p3q モデルと、それに対応する SHA-256 を確認しています。", "Looking up the latest .p3q model and its SHA-256.");
             case DOWNLOADING: {
                 StringBuilder b = new StringBuilder();
                 b.append(formatBytes(s.downloaded));
@@ -395,10 +398,10 @@ public final class MainActivity extends Activity {
                 return b.toString();
             }
             case VERIFYING:
-                return (release.isEmpty() ? "ダウンロード完了" : release)
+                return (release.isEmpty() ? ui("ダウンロード完了", "Download complete") : release)
                     + "\nSHA-256 を照合し、検証後にアトミックにインストールしています。";
             case READY:
-                return (release.isEmpty() ? "インストール済み" : release)
+                return (release.isEmpty() ? ui("インストール済み", "Installed") : release)
                     + "\n翻訳キーボードから利用できます。";
             case FAILED: {
                 StringBuilder b = new StringBuilder();
@@ -412,17 +415,17 @@ public final class MainActivity extends Activity {
                 return b.toString();
             }
             default:
-                return "ダウンロードはバックグラウンドで継続し、完了後に SHA-256 を検証してからインストールします。";
+                return ui("ダウンロードはバックグラウンドで継続し、完了後に SHA-256 を検証してからインストールします。", "Download continues in the background and is installed after SHA-256 verification.");
         }
     }
 
-    private static String releaseLabel(Models.Status s) {
+    private String releaseLabel(Models.Status s) {
         if (s.tag == null || s.tag.isEmpty()) {
             return "";
         }
-        StringBuilder b = new StringBuilder("リリース: ").append(s.tag);
+        StringBuilder b = new StringBuilder(ui("リリース: ", "Release: ")).append(s.tag);
         if (s.prerelease) {
-            b.append("（プレリリース）");
+            b.append(ui("（プレリリース）", " (prerelease)"));
         }
         if (s.asset != null && !s.asset.isEmpty()) {
             b.append('\n').append(s.asset);
@@ -432,16 +435,12 @@ public final class MainActivity extends Activity {
 
     private void confirmDownload() {
         new AlertDialog.Builder(this)
-            .setTitle("モデルをダウンロード")
+            .setTitle(ui("モデルをダウンロード", "Download model"))
             .setMessage(
-                "PLaMo-3-Translate-0.8B モデル（約 480 MiB）を GitHub から端末にダウンロードします。\n\n"
-                    + "本モデルは PLaMo Community License に従います。"
-                    + "ダウンロードを続けると、ライセンスに同意したものとみなされます。\n\n"
-                    + "ダウンロードはアプリを閉じても継続し、完了後に SHA-256 を検証してから"
-                    + "インストールします。インストール中は約 1 GiB の空き容量が必要です。")
-            .setNeutralButton("ライセンスを読む", (dialog, which) -> openLicense())
-            .setNegativeButton("キャンセル", null)
-            .setPositiveButton("同意してダウンロード", (dialog, which) -> {
+                ui("PLaMo-3-Translate-0.8B モデル（約 480 MiB）を GitHub から端末にダウンロードします。\n\n本モデルは PLaMo Community License に従います。ダウンロードを続けると、ライセンスに同意したものとみなされます。\n\nダウンロードはアプリを閉じても継続し、完了後に SHA-256 を検証してからインストールします。インストール中は約 1 GiB の空き容量が必要です。", "Download the PLaMo-3-Translate-0.8B model (~480 MiB) from GitHub.\n\nSubject to the PLaMo Community License. Continuing means you accept the license.\n\nThe download continues in the background, is verified with SHA-256, and takes about 1 GiB of free space to install."))
+            .setNeutralButton(ui("ライセンスを読む", "Read license"), (dialog, which) -> openLicense())
+            .setNegativeButton(ui("キャンセル", "Cancel"), null)
+            .setPositiveButton(ui("同意してダウンロード", "Accept and download"), (dialog, which) -> {
                 Models.start(this);
                 refresh();
             })
@@ -453,13 +452,13 @@ public final class MainActivity extends Activity {
             ? status.licenseUrl : Models.LICENSE_URL;
         Uri uri = Uri.parse(url);
         if (!"https".equalsIgnoreCase(uri.getScheme())) {
-            Toast.makeText(this, "ライセンスの URL を開けません", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui("ライセンスの URL を開けません", "Cannot open license URL"), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "ブラウザが見つかりません", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui("ブラウザが見つかりません", "No browser found"), Toast.LENGTH_SHORT).show();
         }
     }
 

@@ -17,4 +17,13 @@ final class Source {
         int start = line.indexOf(text);
         return line.substring(0, start) + result.trim() + line.substring(start + text.length());
     }
+
+    // Allow text fields (including Chrome URL/search bars with TYPE_TEXT_VARIATION_URI and
+    // app filter boxes), excluding passwords, non-text fields and privacy-flagged fields.
+    static boolean isSupportedInputType(int inputType, int imeOptions) {
+        if ((imeOptions & 0x1000000) != 0) return false; // IME_FLAG_NO_PERSONALIZED_LEARNING
+        if ((inputType & 0x0f) != 1) return false; // TYPE_CLASS_TEXT (TYPE_MASK_CLASS = 0x0f)
+        int variation = inputType & 0x00000ff0;
+        return variation != 0x80 && variation != 0x90 && variation != 0xe0; // password variants
+    }
 }

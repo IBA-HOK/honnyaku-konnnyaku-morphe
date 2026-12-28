@@ -1,6 +1,7 @@
 package jp.hkm.bridge;
 
 import jp.hkm.translator.Languages;
+import jp.hkm.translator.UiText;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -31,6 +32,17 @@ public class TranslationTest {
         assert Source.line("x".repeat(97)).isEmpty();
         assert Source.line("\udc00abc").isEmpty();
         assert Source.replace("  hello \t", " こんにちは ").equals("  こんにちは \t");
+
+        // Chrome URL bar (URI), web inputs and app filter boxes must be allowed; passwords must not.
+        assert Source.isSupportedInputType(1 | 16, 0); // TYPE_CLASS_TEXT | URI
+        assert Source.isSupportedInputType(1 | 160, 0); // WEB_EDIT_TEXT
+        assert Source.isSupportedInputType(1 | 176, 0); // FILTER
+        assert Source.isSupportedInputType(1, 0); // NORMAL
+        assert !Source.isSupportedInputType(1 | 128, 0); // PASSWORD
+        assert !Source.isSupportedInputType(1 | 144, 0); // VISIBLE_PASSWORD
+        assert !Source.isSupportedInputType(1 | 224, 0); // WEB_PASSWORD
+        assert !Source.isSupportedInputType(2, 0); // NUMBER
+        assert !Source.isSupportedInputType(1, 0x1000000); // NO_PERSONALIZED_LEARNING
     }
 
     private static void checkLanguageCatalog() {
@@ -73,6 +85,15 @@ public class TranslationTest {
         assert Languages.DEFAULT_SOURCE.equals(Languages.AUTO);
         assert Languages.DEFAULT_SOURCE.equals("auto");
         assert Languages.DEFAULT_TARGET.equals("en");
+        assert UiText.isJa("ja");
+        assert !UiText.isJa("en");
+        assert !UiText.isJa(null);
+        assert Languages.displayLabel("auto", false).equals("Auto");
+        assert Languages.displayLabel("auto", true).equals("自動検出");
+        assert Languages.displayLabel("en", false).equals("English");
+        assert Languages.shortLabel("auto").equals("自動");
+        assert Languages.shortLabel("en").equals("英語");
+        assert Languages.shortLabel("zh-hans").equals("中国(簡)");
         assert Languages.sourceIndex(Languages.DEFAULT_SOURCE) == 0;
         assert Languages.targetIndex(Languages.DEFAULT_TARGET) == 1;
 

@@ -15,6 +15,20 @@ public final class LanguageSettings {
     private static final String KEY_SOURCE = "source_lang";
     private static final String KEY_TARGET = "target_lang";
 
+    public static boolean isJaUi(Context context) {
+        try {
+            android.content.res.Configuration cfg = context.getResources().getConfiguration();
+            String lang = !cfg.getLocales().isEmpty() ? cfg.getLocales().get(0).getLanguage() : null;
+            return UiText.isJa(lang);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    public static String ui(Context context, String ja, String en) {
+        return isJaUi(context) ? ja : en;
+    }
+
     private LanguageSettings() {}
 
     /** Current source code, or {@link Languages#AUTO} by default. */
@@ -23,7 +37,7 @@ public final class LanguageSettings {
             prefs(context).getString(KEY_SOURCE, Languages.DEFAULT_SOURCE));
     }
 
-    /** Current target code, or {@code en} by default. */
+    /** Current target code, defaulting to English until the user selects one. */
     public static String target(Context context) {
         return Languages.normalizeTarget(
             prefs(context).getString(KEY_TARGET, Languages.DEFAULT_TARGET));
