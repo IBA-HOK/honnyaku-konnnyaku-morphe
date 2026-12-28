@@ -7,9 +7,15 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 
 /**
- * Local Japanese/English translation backed by microPLaMo's {@code libplamo3_nano.so}
+ * Local multilingual translation backed by microPLaMo's {@code libplamo3_nano.so}
  * (upstream release v2.0, arm64-v8a). Run {@code companion/fetch-engine.sh} once to
  * place the native library in {@code src/main/jniLibs/arm64-v8a/}.
+ *
+ * <p>Source and target codes come from {@link Languages}. An auto source is sent to
+ * the native engine as an empty string, which makes upstream omit the input
+ * language key and detect it from the text. The upstream JNI v2.0
+ * {@code nativeTranslate} signature accepts source, target and form strings; the
+ * form is only used by the native prompt when the target is {@code ja}.
  *
  * <p>The engine is lazy: the first successful call to {@link #translate} opens the
  * model, and later calls reuse that model if the same file is passed. Calling
@@ -58,28 +64,38 @@ public final class Engine {
      * @param model      converted microPLaMo model file (for example a downloaded
      *                   {@code PLaMo-3-Translate-0.8B-q4-full.p3q})
      * @param text       source text
-     * @param toJapanese {@code true} to translate English to Japanese (polite form);
-     *                   {@code false} to translate Japanese to English
+     * @param sourceLang source language code from {@link Languages}; {@code auto},
+     *                   an empty string or {@code null} lets the model detect it
+     * @param targetLang concrete target language code from {@link Languages}
      * @return the translated text
-     * @throws IllegalArgumentException if {@code model} or {@code text} is null
+     * @throws IllegalArgumentException if {@code model} or {@code text} is null, or
+     *                                  if a language code is not supported
      * @throws IOException              if the model cannot be opened or the native
      *                                  translation fails
      */
-    public synchronized String translate(File model, String text, boolean toJapanese) throws Exception {
+    public synchronized String translate(
+        File model, String text, String sourceLang, String targetLang
+    ) throws Exception {
         if (model == null) {
             throw new IllegalArgumentException("model == null");
         }
         if (text == null) {
             throw new IllegalArgumentException("text == null");
         }
+        if (!Languages.isSource(sourceLang)) {
+            throw new IllegalArgumentException("unsupported source language: " + sourceLang);
+        }
+        if (!Languages.isTarget(targetLang)) {
+            throw new IllegalArgumentException("unsupported target language: " + targetLang);
+        }
 
         final String path = model.getAbsolutePath();
         ensureModelLoaded(model, path);
 
         final StringBuilder result = new StringBuilder(text.length() + 64);
-        final String srcLang = toJapanese ? "en" : "ja";
-        final String tgtLang = toJapanese ? "ja" : "en";
-        final String form = toJapanese ? "polite" : "";
+        final String srcLang = Languages.nativeSource(sourceLang);
+        final String tgtLang = targetLang;
+        final String form = Languages.formForTarget(tgtLang);
         // Keep short, interactive inputs from generating or looping indefinitely.
         final int maxNewTokens =
             text.length() <= SHORT_INPUT_MAX_CHARS ? SHORT_INPUT_MAX_NEW_TOKENS : 0;

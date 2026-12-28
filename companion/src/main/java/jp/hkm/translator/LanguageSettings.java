@@ -1,0 +1,43 @@
+package jp.hkm.translator;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * Persists the language pair used by {@link TranslationService}.
+ *
+ * <p>Defaults are Auto → English. Values are validated against
+ * {@link Languages} on every read and write, so an older or corrupted
+ * preference cannot pass an arbitrary string into the native prompt.
+ */
+public final class LanguageSettings {
+    private static final String PREFS = "hkm_translation";
+    private static final String KEY_SOURCE = "source_lang";
+    private static final String KEY_TARGET = "target_lang";
+
+    private LanguageSettings() {}
+
+    /** Current source code, or {@link Languages#AUTO} by default. */
+    public static String source(Context context) {
+        return Languages.normalizeSource(
+            prefs(context).getString(KEY_SOURCE, Languages.DEFAULT_SOURCE));
+    }
+
+    /** Current target code, or {@code en} by default. */
+    public static String target(Context context) {
+        return Languages.normalizeTarget(
+            prefs(context).getString(KEY_TARGET, Languages.DEFAULT_TARGET));
+    }
+
+    /** Persists a validated source/target pair. Unknown values fall back to defaults. */
+    public static void save(Context context, String source, String target) {
+        prefs(context).edit()
+            .putString(KEY_SOURCE, Languages.normalizeSource(source))
+            .putString(KEY_TARGET, Languages.normalizeTarget(target))
+            .apply();
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+}

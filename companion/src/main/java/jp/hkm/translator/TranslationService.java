@@ -50,9 +50,10 @@ public final class TranslationService extends Service {
                 return;
             }
             try {
-                boolean toJapanese = Direction.toJapanese(text);
+                String sourceLang = LanguageSettings.source(this);
+                String targetLang = LanguageSettings.target(this);
                 if (generation != request) return;
-                String result = engine.translate(model, text, toJapanese).trim();
+                String result = engine.translate(model, text, sourceLang, targetLang).trim();
                 if (generation != request) return; // cancelled native decodes can yield partial text
                 reply(client, id, !result.isEmpty(), result.isEmpty() ? "訳がありません" : result);
             } catch (Exception | LinkageError e) {

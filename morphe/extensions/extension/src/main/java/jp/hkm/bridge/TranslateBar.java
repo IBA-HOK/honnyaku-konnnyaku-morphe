@@ -96,7 +96,7 @@ public final class TranslateBar implements ServiceConnection {
         original.setSingleLine();
         original.setEllipsize(android.text.TextUtils.TruncateAt.START);
         original.setVisibility(View.GONE);
-        preview = label("タップで日英翻訳を開始");
+        preview = label("タップで翻訳を開始 • 言語は補助アプリで設定");
         preview.setTextColor(0xff85ebdb);
         preview.setSingleLine();
         translationScroll = new HorizontalScrollView(ime);
@@ -159,7 +159,7 @@ public final class TranslateBar implements ServiceConnection {
         if (bound) ime.unbindService(this);
         bound = false;
         toggle.setText(" 翻訳 OFF ");
-        preview.setText("タップで日英翻訳を開始");
+        preview.setText("タップで翻訳を開始 • 言語は補助アプリで設定");
     }
 
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {

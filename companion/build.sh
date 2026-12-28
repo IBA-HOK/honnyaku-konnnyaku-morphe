@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Minimal, dependency-free debug APK build with Android SDK command-line tools.
+# Default: local debug APK. --unsigned: release input for an isolated signer.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
@@ -18,6 +18,10 @@ jar cf "$out/classes.jar" -C "$out/classes" .
 "$bt/d8" --min-api 28 --lib "$android" --output "$out/dex" "$out/classes.jar"
 jar uf "$out/app.apk" -C "$out/dex" classes.dex -C "$out" lib
 "$bt/zipalign" -f -P 16 4 "$out/app.apk" "$out/aligned.apk"
+if [[ ${1:-} == --unsigned ]]; then
+  cp "$out/aligned.apk" build/hkm-translator-unsigned.apk
+  exit 0
+fi
 if [[ ! -f build/debug.jks ]]; then
   keytool -genkeypair -keystore build/debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
 fi

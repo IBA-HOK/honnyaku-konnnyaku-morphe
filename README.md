@@ -4,12 +4,21 @@
 
 ## English
 
-An Android proof of concept for Japanese ↔ English translation while typing. A Morphe patch adds a two-line preview above Gboard. A companion app runs [microPLaMo](https://github.com/IBA-HOK/microPLaMo) locally. The layout is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku). Neither Gboard nor the model is included.
+An Android proof of concept for multilingual translation while typing. A Morphe patch adds a two-line preview above Gboard. A companion app runs [microPLaMo](https://github.com/IBA-HOK/microPLaMo) locally. The layout is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
+
+### Install from [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest)
+
+1. Keep another keyboard enabled. Use an ARM64 Android 9+ test device with at least 1 GiB free. The unofficial Gboard build cannot update the Google-signed app or coexist with it under the same package name. If Gboard is preinstalled, use another test device.
+2. Download **hkm-translator.apk** and **hkm-gboard.apk** from the same release, check `SHA256SUMS`, and install both. No manual patching is needed. Do not mix release and local debug keys. The bundled patch is optional for source builds.
+3. Open **翻訳こんにゃく PoC**. Choose **翻訳元（入力）** (source) and **翻訳先（出力）** (target). Defaults: **Auto → English**. The model infers the source; choose a specific language for ambiguous short words. The 53 languages plus Easy Japanese share one model. Settings persist automatically.
+4. Read the [model license](https://plamo.preferredai.jp/info/plamo-community-license-en), then tap **モデルをダウンロード** if you agree. Wait for **モデルはインストール済みです。** Enable and select patched Gboard in Android keyboard settings. See “Try it” below.
+
+The release uses Google-signed Gboard 16.6.3.855170483 ARM64 from a [third-party mirror](https://github.com/SuperSaveGroup/GBoardAPK/releases/tag/16.6.3.855170483). The build checks the input file hash and signing certificates before patching. The output is not signed by Google. Installation and runtime on physical devices remain unverified.
 
 ### Before installing
 
 - Use a **64-bit ARM Android 9+ test device** with at least 1 GiB free for initial installation. Keep a second keyboard enabled.
-- You need a standalone Gboard APK you are authorized to use, not a split APK, and [Morphe Desktop](https://github.com/MorpheApp/morphe-desktop/releases) (`*-all.jar`, tested with 2.9.0).
+- For **manual builds only**, you need a standalone Gboard APK you are authorized to use, not a split APK, and [Morphe Desktop](https://github.com/MorpheApp/morphe-desktop/releases) (`*-all.jar`, tested with 2.9.0).
 - **Experimental:** the patch changes the APK signature. It cannot update the official app in place, and a preinstalled Gboard may prevent installation. Some Gboard versions may reject modified builds. This patch does not change signature checks. No Gboard version has been verified on a physical device.
 
 ### 1. Build from source
@@ -47,18 +56,27 @@ In Android **Settings → System → Keyboard → On-screen keyboard**, enable t
 
 ### 4. Try it
 
-Open a notes app, tap **翻訳 OFF** to turn translation on, type `hello` or `こんにちは`, and pause. The upper line shows the source and the lower line shows the translation. The first request loads the model. Tap the translation to replace the current line up to the cursor and turn translation off. Some editors support preview only. Kana or kanji selects Japanese → English; other input selects English → Japanese.
+Open a notes app, tap **翻訳 OFF** to turn translation on, type `こんにちは` or `bonjour`, and pause. The upper line shows the source and the lower line shows the translation. The first request loads the model. Tap the translation to replace the current line up to the cursor and turn translation off. Some editors support preview only. To translate English into Japanese, select **日本語** as the target in the companion app.
 
 **Privacy and limits:** Translation starts off. When enabled it reads the current line before the cursor, including existing text, up to 96 UTF-16 units. Longer lines, selected text, password, numeric and no-learning fields are skipped. Editors can mislabel inputs; avoid sensitive data. Translation uses local Android IPC, not a cloud API. The extension does not save typing history or change Gboard's own network settings. Floating and split layouts are untested.
 
 ## 日本語
 
-入力中の単語や短文を日英双方向に翻訳する Android 向け PoC です。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、Morphe で Gboard の上に原文と訳の2段バーを追加します。推論は補助アプリ内の [microPLaMo](https://github.com/IBA-HOK/microPLaMo) が端末上で実行します。Gboard 本体とモデルは同梱していません。
+入力中の単語や短文を多言語に翻訳する Android 向け PoC です。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、Morphe で Gboard の上に原文と訳の2段バーを追加します。推論は補助アプリ内の [microPLaMo](https://github.com/IBA-HOK/microPLaMo) が端末上で実行します。
+
+### [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest) からインストール
+
+1. ARM64・Android 9 以上、空き 1 GiB 以上のテスト端末で、別のキーボードを有効にしておきます。公式 Gboard と同じパッケージ名で署名が異なるため、上書きや同居はできません。プリインストールされている場合は別のテスト端末を使ってください。
+2. 同じリリースの **hkm-translator.apk** と **hkm-gboard.apk** を取得し、`SHA256SUMS` を照合して両方インストールします。パッチは適用済みです。手動ビルド用の `.mpp` は通常不要です。デバッグ版の補助アプリとは署名が異なります。
+3. **翻訳こんにゃく PoC** を開き、**翻訳元（入力）** と **翻訳先（出力）** を選びます。初期値は **自動検出 → 英語**。53言語と「やさしい日本語」を同じモデルで使えます。短い単語の自動判定が不安定な場合は翻訳元を指定してください。選択は自動保存されます。
+4. [モデルのライセンス](https://plamo.preferredai.jp/info/plamo-community-license-en) に同意できる場合は **モデルをダウンロード** をタップします。**モデルはインストール済みです。** と表示されたら、Android のキーボード設定でパッチ済み Gboard を有効にして選択し、下記「翻訳を試す」に進みます。
+
+配布版は[第三者ミラー](https://github.com/SuperSaveGroup/GBoardAPK/releases/tag/16.6.3.855170483)の Google 署名済み Gboard 16.6.3.855170483 ARM64 を使用します。パッチ前にファイルのハッシュと署名証明書を検証します。出力 APK は Google 署名ではありません。実機でのインストール・動作は未確認です。
 
 ### インストール前の確認
 
 - **Android 9 以上の ARM64 テスト端末**と、初回インストール時に 1 GiB 以上の空き容量を用意してください。別のキーボードも有効にしておいてください。
-- 利用権限のある単体の Gboard APK（分割 APK は対象外）と [Morphe Desktop](https://github.com/MorpheApp/morphe-desktop/releases) の `*-all.jar` が必要です。テストでは 2.9.0 を使用しました。
+- **手動ビルドの場合のみ**、利用権限のある単体の Gboard APK（分割 APK は対象外）と [Morphe Desktop](https://github.com/MorpheApp/morphe-desktop/releases) の `*-all.jar` が必要です。テストでは 2.9.0 を使用しました。
 - **実験版です。** パッチ後は署名が変わるため、公式版に上書きできません。Gboard がプリインストールされた端末ではインストールできない場合があります。署名チェックは変更していないため、改変版を起動できないバージョンもあります。実機で動作確認済みの Gboard バージョンはまだありません。
 
 ### 1. ソースからビルド
@@ -96,7 +114,13 @@ Android の **設定 → システム → キーボード → 画面キーボー
 
 ### 4. 翻訳を試す
 
-メモアプリなどの通常の入力欄で **翻訳 OFF** をタップし、`hello` や `こんにちは` と入力して少し待ちます。上段に原文、下段に訳が表示されます。初回はモデルの読み込みに時間がかかります。訳をタップするとカーソル直前の行を置き換え、翻訳が OFF に戻ります。置換に対応しない欄ではプレビューのみです。漢字・かながあれば日→英、それ以外は英→日と判定します。
+メモアプリなどの通常の入力欄で **翻訳 OFF** をタップし、`こんにちは` や `bonjour` と入力して少し待ちます。上段に原文、下段に訳が表示されます。初回はモデルの読み込みに時間がかかります。訳をタップするとカーソル直前の行を置き換え、翻訳が OFF に戻ります。置換に対応しない欄ではプレビューのみです。英語から日本語に翻訳する場合は、補助アプリで翻訳先を「日本語」に変更してください。
+
+## GitHub Actions / リリース作成
+
+Run **Actions → Android release → Run workflow** on `main` with a new tag such as `v0.2.0`. Private repositories only. The signing job uses `GBOARD_KEYSTORE_B64`, `GBOARD_KEYSTORE_PASSWORD`, `TRANSLATOR_KEYSTORE_B64` and `TRANSLATOR_KEYSTORE_PASSWORD` (separate PKCS#12 keystores, alias `release`). Keep secure offline backups. Only the public certificate fingerprints are pinned in the workflow.
+
+非公開リポジトリの `main` で **Actions → Android release → Run workflow** を選び、未使用のタグを指定します。署名ジョブは上記4件の Secrets を使います。更新には同じ鍵が必要です。鍵とパスワードはリポジトリに入れず、安全な場所にバックアップしてください。
 
 **プライバシーと制限：** 初期状態は OFF です。ON の間は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）を読み取ります。長すぎる行、選択中、パスワード、数値、学習禁止の欄は除外します。入力欄の種類が正しく通知されないこともあるため、機密情報には使わないでください。翻訳は端末内のアプリ間通信で行い、拡張側は入力履歴を保存しません。Gboard 自体の通信設定は変更しません。フローティング・分割表示は未検証です。
 

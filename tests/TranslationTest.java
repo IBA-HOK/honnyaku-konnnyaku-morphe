@@ -1,9 +1,29 @@
 package jp.hkm.bridge;
 
-import jp.hkm.translator.Direction;
+import jp.hkm.translator.Languages;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 public class TranslationTest {
+    /** All 53 official PLaMo 3 Translate languages plus Easy Japanese. */
+    private static final String[] EXPECTED_LANGUAGES = {
+        "ja", "en", "ja-easy", "zh-hans", "zh-hant", "ko", "fr", "de", "es", "it", "ru", "ar",
+        "id", "th", "vi", "nl", "az", "be", "bg", "bn", "ca", "ceb", "et", "eu", "fa", "gu",
+        "he", "hi", "hr", "hu", "hy", "jv", "ka", "kk", "km", "lt", "lv", "ml", "mr", "ms", "my",
+        "ne", "pa", "pl", "si", "sk", "sl", "sr", "sw", "ta", "te", "tl", "ur", "uz"
+    };
+
     public static void main(String[] args) {
+        checkSourceSafety();
+        checkLanguageCatalog();
+        checkDefaultsAndValidation();
+        checkSelectionMapping();
+        System.out.println("Translation tests passed");
+    }
+
+    private static void checkSourceSafety() {
         assert Source.line(null).isEmpty();
         assert Source.line("old\r\n  hello ").equals("  hello ");
         assert Source.line("x\n").isEmpty();
@@ -11,11 +31,100 @@ public class TranslationTest {
         assert Source.line("x".repeat(97)).isEmpty();
         assert Source.line("\udc00abc").isEmpty();
         assert Source.replace("  hello \t", " こんにちは ").equals("  こんにちは \t");
-        assert Direction.toJapanese("Good morning!");
-        assert !Direction.toJapanese("おはよう");
-        assert !Direction.toJapanese("Android端末");
-        assert !Direction.toJapanese("ｶﾀｶﾅ");
-        assert !Direction.toJapanese("𠮷");
-        System.out.println("Translation tests passed");
+    }
+
+    private static void checkLanguageCatalog() {
+        assert Languages.languageCount() == EXPECTED_LANGUAGES.length;
+
+        Set<String> expected = new HashSet<>(Arrays.asList(EXPECTED_LANGUAGES));
+        assert expected.size() == EXPECTED_LANGUAGES.length;
+
+        String[] targets = Languages.targetCodes();
+        Set<String> actualTargets = new HashSet<>(Arrays.asList(targets));
+        assert targets.length == EXPECTED_LANGUAGES.length;
+        assert actualTargets.size() == targets.length;
+        assert actualTargets.equals(expected);
+        assert !actualTargets.contains(Languages.AUTO);
+
+        String[] sources = Languages.sourceCodes();
+        assert sources.length == EXPECTED_LANGUAGES.length + 1;
+        assert sources[0].equals(Languages.AUTO);
+        assert new HashSet<>(Arrays.asList(sources)).containsAll(expected);
+
+        String[] sourceLabels = Languages.sourceLabels();
+        String[] targetLabels = Languages.targetLabels();
+        assert sourceLabels.length == sources.length;
+        assert targetLabels.length == targets.length;
+        assert sourceLabels[0].equals("自動検出");
+        for (int i = 0; i < sourceLabels.length; i++) {
+            assert sourceLabels[i] != null && !sourceLabels[i].isEmpty();
+        }
+        for (int i = 0; i < targetLabels.length; i++) {
+            assert targetLabels[i] != null && !targetLabels[i].isEmpty();
+        }
+        assert Languages.label("auto").equals("自動検出");
+        assert Languages.label("ja").equals("日本語");
+        assert Languages.label("en").equals("英語");
+        assert Languages.label("ja-easy").equals("やさしい日本語");
+    }
+
+    private static void checkDefaultsAndValidation() {
+        // Default semantics: Auto -> English.
+        assert Languages.DEFAULT_SOURCE.equals(Languages.AUTO);
+        assert Languages.DEFAULT_SOURCE.equals("auto");
+        assert Languages.DEFAULT_TARGET.equals("en");
+        assert Languages.sourceIndex(Languages.DEFAULT_SOURCE) == 0;
+        assert Languages.targetIndex(Languages.DEFAULT_TARGET) == 1;
+
+        // Upstream JNI v2.0 expects an empty source for auto-detect.
+        assert Languages.nativeSource("auto").isEmpty();
+        assert Languages.nativeSource("").isEmpty();
+        assert Languages.nativeSource(null).isEmpty();
+        assert Languages.nativeSource("ja").equals("ja");
+        assert Languages.nativeSource("ja-easy").equals("ja-easy");
+
+        assert Languages.isSource("auto");
+        assert Languages.isSource("");
+        assert Languages.isSource(null);
+        assert Languages.isSource("en");
+        assert !Languages.isSource("xx");
+        assert Languages.isTarget("en");
+        assert Languages.isTarget("ja-easy");
+        assert !Languages.isTarget("auto");
+        assert !Languages.isTarget("");
+        assert !Languages.isTarget(null);
+        assert !Languages.isTarget("xx");
+
+        assert Languages.normalizeSource(null).equals("auto");
+        assert Languages.normalizeSource("xx").equals("auto");
+        assert Languages.normalizeSource("auto").equals("auto");
+        assert Languages.normalizeSource("fr").equals("fr");
+        assert Languages.normalizeTarget("xx").equals("en");
+        assert Languages.normalizeTarget("auto").equals("en");
+        assert Languages.normalizeTarget("ja-easy").equals("ja-easy");
+
+        // The upstream prompt only accepts a Japanese form for target "ja".
+        assert Languages.formForTarget("ja").equals("polite");
+        assert Languages.formForTarget("en").isEmpty();
+        assert Languages.formForTarget("ja-easy").isEmpty();
+    }
+
+    private static void checkSelectionMapping() {
+        String[] sources = Languages.sourceCodes();
+        for (int i = 0; i < sources.length; i++) {
+            assert Languages.sourceCodeAt(i).equals(sources[i]);
+            assert Languages.sourceIndex(sources[i]) == i;
+        }
+        String[] targets = Languages.targetCodes();
+        for (int i = 0; i < targets.length; i++) {
+            assert Languages.targetCodeAt(i).equals(targets[i]);
+            assert Languages.targetIndex(targets[i]) == i;
+        }
+        assert Languages.sourceCodeAt(-1).equals("auto");
+        assert Languages.sourceCodeAt(999).equals("auto");
+        assert Languages.targetCodeAt(-1).equals("en");
+        assert Languages.targetCodeAt(999).equals("en");
+        assert Languages.sourceIndex("bogus") == 0;
+        assert Languages.targetIndex("bogus") == 1;
     }
 }

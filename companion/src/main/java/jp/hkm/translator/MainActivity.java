@@ -13,10 +13,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -50,12 +53,14 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private Button startButton;
     private Button retryButton;
+    private Spinner sourceSpinner;
+    private Spinner targetSpinner;
     private Models.Status status;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTitle("翻訳モデル");
+        setTitle("翻訳設定");
         buildUi();
     }
 
@@ -87,10 +92,12 @@ public final class MainActivity extends Activity {
         add(title, 0);
 
         TextView intro = text(
-            "端末内で English ⇄ 日本語を翻訳するためのモデルです。\n"
+            "端末内で多言語翻訳（53言語＋やさしい日本語）を行うためのモデルです。\n"
                 + "モデルサイズは約 480 MiB です。Wi-Fi 環境でのダウンロードを推奨します。",
             14, false, COLOR_MUTED);
         add(intro, 10);
+
+        addLanguageSettings();
 
         TextView license = text(
             "ライセンス: PLaMo Community License（タップで表示）", 14, false, COLOR_LINK);
@@ -123,6 +130,67 @@ public final class MainActivity extends Activity {
             refresh();
         });
         add(retryButton, 8);
+    }
+
+    private void addLanguageSettings() {
+        add(text("翻訳の言語", 17, true, COLOR_TEXT), 24);
+        add(text(
+            "キーボードで翻訳するときの入力言語と出力言語です。"
+                + "変更はすぐに保存され、次回起動時も引き継がれます。"
+                + "初期値は「自動検出」→「英語」です。",
+            13, false, COLOR_MUTED), 6);
+
+        add(text("翻訳元（入力）", 13, false, COLOR_MUTED), 14);
+        sourceSpinner = new Spinner(this);
+        sourceSpinner.setPrompt("翻訳元の言語");
+        ArrayAdapter<String> sourceAdapter = new ArrayAdapter<>(
+            this, android.R.layout.simple_spinner_item, Languages.sourceLabels());
+        sourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sourceSpinner.setAdapter(sourceAdapter);
+        add(sourceSpinner, 4);
+
+        add(text("翻訳先（出力）", 13, false, COLOR_MUTED), 12);
+        targetSpinner = new Spinner(this);
+        targetSpinner.setPrompt("翻訳先の言語");
+        ArrayAdapter<String> targetAdapter = new ArrayAdapter<>(
+            this, android.R.layout.simple_spinner_item, Languages.targetLabels());
+        targetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        targetSpinner.setAdapter(targetAdapter);
+        add(targetSpinner, 4);
+
+        sourceSpinner.setSelection(
+            Languages.sourceIndex(LanguageSettings.source(this)), false);
+        targetSpinner.setSelection(
+            Languages.targetIndex(LanguageSettings.target(this)), false);
+
+        AdapterView.OnItemSelectedListener listener = new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                saveLanguages();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+                // Keep the persisted selection.
+            }
+        };
+        sourceSpinner.setOnItemSelectedListener(listener);
+        targetSpinner.setOnItemSelectedListener(listener);
+
+        add(text(
+            "「自動検出」は入力された文字から翻訳元の言語を判定します。"
+                + "翻訳先に「自動」は選べません。",
+            12, false, COLOR_MUTED), 6);
+    }
+
+    private void saveLanguages() {
+        if (sourceSpinner == null || targetSpinner == null) {
+            return;
+        }
+        LanguageSettings.save(
+            this,
+            Languages.sourceCodeAt(sourceSpinner.getSelectedItemPosition()),
+            Languages.targetCodeAt(targetSpinner.getSelectedItemPosition()));
     }
 
     private void refresh() {

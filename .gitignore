@@ -3,6 +3,13 @@
 **/.kotlin/
 **/local.properties
 *.jks
+*.p12
+*.pass
+*.keystore
+*.pem
+*.key
+*.b64
+*.mpp
 *.apk
 *.p3q
 *.so
