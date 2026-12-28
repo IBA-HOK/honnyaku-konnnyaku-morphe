@@ -136,12 +136,14 @@ public final class TranslateBar implements ServiceConnection {
         leftCol.addView(srcBtn, new LinearLayout.LayoutParams(-1, 0, 1));
         leftCol.addView(tgtBtn, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        final TextView lbl = label(ui("翻訳", "Translate"), COLOR_TEXT);
+        lbl.setTextSize(11);
+        lbl.setGravity(Gravity.CENTER);
         toggle = new Switch(ime);
-        toggle.setText(ui("翻訳", "Translate"));
-        toggle.setTextSize(12);
-        toggle.setTextColor(COLOR_TEXT);
-        toggle.setSwitchPadding(dp(4));
-        toggle.setPadding(dp(4), 0, dp(4), 0);
+        toggle.setText("");
+        toggle.setPadding(0, 0, 0, 0);
+        toggle.setMinimumHeight(0);
+        toggle.setMinimumWidth(0);
         android.content.res.ColorStateList thumbTint = new android.content.res.ColorStateList(
             new int[][]{ new int[]{android.R.attr.state_checked}, new int[0] },
             new int[]{ 0xff85ebdb, 0xffd0d5dd });
@@ -164,12 +166,20 @@ public final class TranslateBar implements ServiceConnection {
         lines.setGravity(Gravity.CENTER_VERTICAL);
         lines.addView(original, new LinearLayout.LayoutParams(-1, 0, 1));
         lines.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout toggleCol = new LinearLayout(ime);
+        toggleCol.setOrientation(LinearLayout.VERTICAL);
+        toggleCol.setGravity(Gravity.CENTER);
+        toggleCol.setPadding(dp(6), 0, dp(6), 0);
+        toggleCol.addView(lbl, new LinearLayout.LayoutParams(-2, -2));
+        toggleCol.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+        lbl.setOnClickListener(v -> toggle.toggle());
+        toggleCol.setOnClickListener(v -> toggle.toggle());
         row.addView(leftCol, new LinearLayout.LayoutParams(dp(80), -1));
-        row.addView(toggle, -2, -1);
+        row.addView(toggleCol, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
         row.addView(settings, -2, -1);
         row.addView(close, new LinearLayout.LayoutParams(dp(26), -1));
-        popup = new PopupWindow(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(44), false);
+        popup = new PopupWindow(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(48), false);
         popup.setFocusable(false);
         popup.setTouchable(true);
         popup.setOutsideTouchable(false);
@@ -177,6 +187,7 @@ public final class TranslateBar implements ServiceConnection {
         popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
 
         toggle.setOnCheckedChangeListener((btn, checked) -> {
+            lbl.setTextColor(checked ? COLOR_ACCENT : COLOR_TEXT);
             if (checked != enabled) {
                 if (checked) start(); else stop();
             }
@@ -267,7 +278,7 @@ public final class TranslateBar implements ServiceConnection {
             && !ime.isFullscreenMode() && allowed(info);
         int kbTop = insets.contentTopInsets;
         if (kbTop <= 0 && !insets.touchableRegion.isEmpty()) kbTop = insets.touchableRegion.getBounds().top;
-        int barH = dp(44);
+        int barH = dp(48);
         int top = kbTop - barH;
         if (!safe || kbTop <= 0 || top < dp(40)) {
             targetPopupY = -1;
@@ -276,8 +287,12 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         targetPopupY = top;
+        // Keep content, visible and touchable insets consistent so browsers (Chrome)
+        // don't compute an extra blank band between layout and touchable insets.
         insets.contentTopInsets = top;
         insets.visibleTopInsets = insets.visibleTopInsets > 0 ? Math.min(insets.visibleTopInsets, top) : top;
+        insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+        insets.touchableRegion.union(new android.graphics.Rect(0, top, decor.getWidth(), kbTop));
         schedulePopupSync();
     }
 
@@ -302,7 +317,7 @@ public final class TranslateBar implements ServiceConnection {
                 try { ime.onComputeInsets(tmpInsets); } catch (Throwable ignored) { } finally { measuringInsets = false; }
                 int kbTop = tmpInsets.contentTopInsets > 0 ? tmpInsets.contentTopInsets
                     : (!tmpInsets.touchableRegion.isEmpty() ? tmpInsets.touchableRegion.getBounds().top : 0);
-                int top = kbTop - dp(44);
+                int top = kbTop - dp(48);
                 if (kbTop <= 0 || top < dp(40)) { dismissPopup(); return; }
                 targetPopupY = top;
             }
@@ -312,7 +327,7 @@ public final class TranslateBar implements ServiceConnection {
                 return;
             }
             int width = decor.getWidth() > 0 ? decor.getWidth() : ViewGroup.LayoutParams.MATCH_PARENT;
-            int barH = dp(44);
+            int barH = dp(48);
             if (!popupShowing || !popup.isShowing()) {
                 popup.setWidth(width);
                 popup.setHeight(barH);
