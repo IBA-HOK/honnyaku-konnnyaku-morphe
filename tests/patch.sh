@@ -33,6 +33,7 @@ class Base extends InputMethodService {
     public void onWindowHidden() { super.onWindowHidden(); }
     public void onFinishInputView(boolean finishing) { super.onFinishInputView(finishing); }
     public void onFinishInput() { super.onFinishInput(); }
+    public void onUpdateSelection(int a, int b, int c, int d, int e, int f) { super.onUpdateSelection(a, b, c, d, e, f); }
     public void onComputeInsets(android.inputmethodservice.InputMethodService.Insets outInsets) {
         super.onComputeInsets(outInsets);
         if (outInsets == null) return;
@@ -63,13 +64,14 @@ unzip -q patched.apk 'classes*.dex'
 python3 - <<'PY'
 from pathlib import Path
 lines = Path('disassembly.txt').read_text().splitlines()
-for method in ['show', 'hide', 'onStartInput']:
+for method in ['show', 'hide', 'onStartInput', 'onInsets']:
     assert any('invoke-static' in l and 'TranslateBar' in l and method in l for l in lines), method
-# Ensure onComputeInsets is never modified (no insets hook fragility).
-txt = '\n'.join(lines)
-for block in txt.split('name          : ')[1:]:
-    if block.startswith("'onComputeInsets'"):
-        assert 'TranslateBar' not in block.split('catches')[0], 'onComputeInsets must not be hooked'
+import re
+insets_invokes = [l for l in lines if 'TranslateBar;.onInsets' in l and 'invoke-static' in l]
+assert insets_invokes
+for l in insets_invokes:
+    parts = l.split()
+    assert parts[1][:2] == '77' and int(parts[1][2:4], 16) == 2, l
 # The minimal input DEX has neither package literal. Seeing one here means the
 # injected code still tries to contact the companion or trusts the stock IME.
 for old_id in ['jp.hkm.translator', 'com.google.android.inputmethod.latin']:

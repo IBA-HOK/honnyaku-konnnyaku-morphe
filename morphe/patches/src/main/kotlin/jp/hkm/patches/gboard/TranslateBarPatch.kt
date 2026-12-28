@@ -9,6 +9,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
 import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -23,6 +24,8 @@ private const val EXTENSION_CLASS_TYPE = "Ljp/hkm/bridge/TranslateBar;"
 private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SERVICE_TYPE)V"
 private const val START_INPUT_REFERENCE = "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
+private const val INSETS_TYPE = "Landroid/inputmethodservice/InputMethodService\$Insets;"
+private const val INSETS_REFERENCE = "$EXTENSION_CLASS_TYPE->onInsets($INPUT_METHOD_SERVICE_TYPE$INSETS_TYPE)V"
 
 private const val APP_ID = "jp.hkm.gboard"
 private const val APP_LABEL = "HKM Keyboard"
@@ -138,6 +141,7 @@ private fun installLifecycleHooks() {
     classDefForEach { classDef -> superclasses[classDef.type] = classDef.superclass }
 
     val hooks = linkedSetOf<LifecycleHook>()
+    val insetsOwners = linkedSetOf<String>()
     var inputMethodServiceCount = 0
 
     classDefForEach { classDef ->
@@ -173,6 +177,9 @@ private fun installLifecycleHooks() {
         hideHooks.forEach { hook ->
             hooks += LifecycleHook(hook.ownerType, hook.methodName, hook.parameterTypes, HIDE_REFERENCE)
         }
+        findNearestDeclaringHook(classDef, "onComputeInsets", listOf(INSETS_TYPE), superclasses)?.let { ins ->
+            insetsOwners += ins.ownerType
+        }
         findNearestDeclaringHook(classDef, "onFinishInput", emptyList(), superclasses)?.let { finish ->
             hooks += LifecycleHook(finish.ownerType, finish.methodName, finish.parameterTypes, HIDE_REFERENCE)
         }
@@ -205,7 +212,18 @@ private fun installLifecycleHooks() {
         // Use the range form because p0 can be above v15 in methods with many registers.
         method.addInstructions(0, "invoke-static/range {p0 .. p0}, ${hook.callReference}")
     }
-
+    for (owner in insetsOwners) {
+        val mutableClass = mutableClassDefBy(owner)
+        val method = mutableClass.methods.firstOrNull { it.name == "onComputeInsets" } ?: continue
+        val instructions = method.implementation!!.instructions
+        val returns = instructions.indices.filter {
+            instructions[it].opcode == Opcode.RETURN_VOID
+        }.sortedDescending()
+        for (index in returns) {
+            // onInsets takes (InputMethodService, Insets): two adjacent registers p0 and p1 (AA=2).
+            method.addInstructions(index, "invoke-static/range {p0 .. p1}, $INSETS_REFERENCE")
+        }
+    }
 }
 
 private fun extendsInputMethodService(

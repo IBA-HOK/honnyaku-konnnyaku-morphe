@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with ZipFile(patched) as apk:
         names = [n for n in apk.namelist() if re.fullmatch(r'classes\d*\.dex', n)]
         apk.extractall(tmp, members=names)
-    on_insets_modified = False
+    on_insets_calls = 0
     lifecycle = set()
     for name in names:
         raw = open(os.path.join(tmp, name), 'rb').read()
@@ -69,16 +69,22 @@ with tempfile.TemporaryDirectory() as tmp:
         lines = subprocess.check_output([bt + 'dexdump', '-d', os.path.join(tmp, name)],
                                         text=True, errors='replace').splitlines()
         in_insets = False
-        for line in lines:
+        for i, line in enumerate(lines):
             if "name          : 'onComputeInsets'" in line:
                 in_insets = True
             elif in_insets and line.strip().startswith('#') and ' : (' in line:
                 in_insets = False
-            if in_insets and 'TranslateBar' in line:
-                on_insets_modified = True
-            for method in ('show', 'onStartInput', 'hide'):
+            if in_insets and 'return-void' in line:
+                context = '\n'.join(lines[max(0, i - 3):i])
+                assert 'TranslateBar;.onInsets' in context, context
+                invs = [l for l in context.splitlines() if 'invoke-static/range' in l and 'onInsets' in l]
+                assert len(invs) == 1, context
+                parts = invs[0].split()
+                aa = int(parts[1][2:4], 16)
+                assert parts[1][:2] == '77' and aa == 2, invs[0]
+                on_insets_calls += 1
+            for method in ('show', 'onStartInput', 'hide', 'onInsets'):
                 if f'TranslateBar;.{method}:' in line and 'invoke-static' in line:
                     lifecycle.add(method)
-    assert not on_insets_modified, 'onComputeInsets must remain unmodified'
-    assert lifecycle == {'show', 'onStartInput', 'hide'}, lifecycle
-print(f'Verified standalone identity, runtime, JNI, and clean onComputeInsets')
+    assert lifecycle == {'show', 'onStartInput', 'hide', 'onInsets'}, lifecycle
+print(f'Verified standalone identity, runtime, JNI, and {on_insets_calls} insets exit hooks')

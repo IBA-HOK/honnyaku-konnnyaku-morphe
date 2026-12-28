@@ -4,7 +4,7 @@
 
 ## English
 
-HKM Keyboard is an unofficial Android keyboard based on Gboard with a live translation bar powered by [microPLaMo](https://github.com/IBA-HOK/microPLaMo). It uses its own app ID (`jp.hkm.gboard`), so you can keep official Gboard (`com.google.android.inputmethod.latin`) installed and switch between them. The bar is drawn over the keyboard’s suggestion strip so it never covers your app’s text box (Discord, Muse, Chrome, etc.); tapping **×** restores suggestions. The two-line preview is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
+HKM Keyboard is an unofficial Android keyboard based on Gboard with a live translation bar powered by [microPLaMo](https://github.com/IBA-HOK/microPLaMo). It uses its own app ID (`jp.hkm.gboard`), so you can keep official Gboard (`com.google.android.inputmethod.latin`) installed and switch between them. The bar sits just above the keyboard candidate strip without hiding it, and the patch extends the IME's reported content and visible insets by the bar height so apps lift their input boxes above the bar too. The two-line preview is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
 
 ### Install a single APK
 
@@ -28,7 +28,7 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 
 ## 日本語
 
-HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーはキーボードの予測変換の帯の位置に表示されるため、DiscordやMuseのように入力欄が上に動くだけのアプリでも入力欄に被さりません（表示中は予測変換の帯を隠します。「×」で消すと元に戻ります）。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
+HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーはキーボードの予測変換の帯の位置に表示されるため、DiscordやMuseのように入力欄が上に動くだけのアプリでも入力欄に被さりません変換中（未確定の文字列がある間）はバーが自動で退いて変換候補の帯を隠さないため、翻訳をOFFにせず通常どおり変換できます。確定すると翻訳ONのままバーが戻ります。「×」で現在の欄では非表示にもできます。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
 
 ### インストールする APK は1つだけ
 

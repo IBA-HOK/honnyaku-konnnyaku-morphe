@@ -74,6 +74,16 @@ public final class TranslateBar implements ServiceConnection {
         }
     }
 
+    /** Hooked at every return of onComputeInsets: extend reported insets by bar height. No window ops here. */
+    public static void onInsets(InputMethodService ime, InputMethodService.Insets insets) {
+        try {
+            TranslateBar bar = active;
+            if (bar == null || bar.ime != ime || insets == null) return;
+            if (Looper.myLooper() != Looper.getMainLooper()) return;
+            bar.extendReportedInsets(insets);
+        } catch (Throwable ignored) { }
+    }
+
     /** Hooked into onWindowShown. Idempotent while already attached. */
     public static void show(InputMethodService ime) {
         try {
@@ -84,7 +94,7 @@ public final class TranslateBar implements ServiceConnection {
             }
             if (!allowed(ime.getCurrentInputEditorInfo())) return;
             active = new TranslateBar(ime);
-            active.main.postDelayed(active.overlayTick, 100);
+            active.schedulePopupSync();
             Log.i(TAG, "bar instance created");
         } catch (Throwable t) {
             Log.w(TAG, "show failed", t);
@@ -225,76 +235,99 @@ public final class TranslateBar implements ServiceConnection {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
     }
 
-    private final Runnable overlayTick = this::tickOverlay;
-    private boolean popupShowing;
-
-    private void tickOverlay() {
-        try {
-            if (active != this) return;
-            updateOverlayNow();
-        } catch (Throwable t) {
-            Log.w(TAG, "tickOverlay error", t);
-        } finally {
-            if (active == this) main.postDelayed(overlayTick, 250);
-        }
-    }
-
+    private boolean popupShowing, measuringInsets;
     private int appliedPopupY = Integer.MIN_VALUE;
-
+    private int targetPopupY = -1;
     private final InputMethodService.Insets tmpInsets = new InputMethodService.Insets();
 
-    private void updateOverlayNow() {
+    /** Runs inside onComputeInsets exit: only writes Insets fields, never touches windows. */
+    private void extendReportedInsets(InputMethodService.Insets insets) {
+        if (measuringInsets) return;
+        View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+        EditorInfo info = ime.getCurrentInputEditorInfo();
+        boolean safe = decor != null && ime.getWindow().isShowing() && decor.getWindowToken() != null
+            && !ime.isFullscreenMode() && allowed(info);
+        int kbTop = insets.contentTopInsets;
+        if (kbTop <= 0 && !insets.touchableRegion.isEmpty()) kbTop = insets.touchableRegion.getBounds().top;
+        int barH = dp(44);
+        int top = kbTop - barH;
+        if (!safe || kbTop <= 0 || top < dp(40)) {
+            targetPopupY = -1;
+            if (!allowed(info) && enabled) stop();
+            schedulePopupSync();
+            return;
+        }
+        targetPopupY = top;
+        insets.contentTopInsets = top;
+        insets.visibleTopInsets = insets.visibleTopInsets > 0 ? Math.min(insets.visibleTopInsets, top) : top;
+        schedulePopupSync();
+    }
+
+    private void schedulePopupSync() {
+        main.post(this::syncPopupPosition);
+    }
+
+    private void syncPopupPosition() {
         try {
-            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
-            EditorInfo info = ime.getCurrentInputEditorInfo();
-            tmpInsets.contentTopInsets = 0;
-            tmpInsets.visibleTopInsets = 0;
-            tmpInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_FRAME;
-            tmpInsets.touchableRegion.setEmpty();
-            try { ime.onComputeInsets(tmpInsets); } catch (Throwable ignored) { }
-            int contentTop = tmpInsets.contentTopInsets;
-            if (contentTop <= 0 && !tmpInsets.touchableRegion.isEmpty()) {
-                contentTop = tmpInsets.touchableRegion.getBounds().top;
+            if (active != this) { dismissPopup(); return; }
+            if (targetPopupY < 0) {
+                View d0 = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+                if (d0 == null || !ime.getWindow().isShowing() || ime.isFullscreenMode() || !allowed(ime.getCurrentInputEditorInfo())) {
+                    dismissPopup();
+                    return;
+                }
+                tmpInsets.contentTopInsets = 0;
+                tmpInsets.visibleTopInsets = 0;
+                tmpInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_FRAME;
+                tmpInsets.touchableRegion.setEmpty();
+                measuringInsets = true;
+                try { ime.onComputeInsets(tmpInsets); } catch (Throwable ignored) { } finally { measuringInsets = false; }
+                int kbTop = tmpInsets.contentTopInsets > 0 ? tmpInsets.contentTopInsets
+                    : (!tmpInsets.touchableRegion.isEmpty() ? tmpInsets.touchableRegion.getBounds().top : 0);
+                int top = kbTop - dp(44);
+                if (kbTop <= 0 || top < dp(40)) { dismissPopup(); return; }
+                targetPopupY = top;
             }
-            int decorH = decor != null ? decor.getHeight() : 0;
-            boolean safe = decor != null && ime.getWindow().isShowing() && decor.getWindowToken() != null
-                && !ime.isFullscreenMode() && allowed(info);
-            // Overlay the candidate strip inside the keyboard area instead of floating above
-            // the keyboard. Apps that only pan by keyboard height (Discord, etc.) then never
-            // get their input box covered by the bar.
-            int barH = dp(42);
-            int barY = contentTop;
-            if (!safe || contentTop <= 0 || contentTop > decorH - dp(120)) {
-                if (popupShowing) { popup.dismiss(); popupShowing = false; appliedPopupY = Integer.MIN_VALUE; }
-                if (!allowed(info) && enabled) stop();
+            View decor = ime.getWindow().getWindow().getDecorView();
+            if (decor == null || decor.getWindowToken() == null || !ime.getWindow().isShowing()) {
+                dismissPopup();
                 return;
             }
             int width = decor.getWidth() > 0 ? decor.getWidth() : ViewGroup.LayoutParams.MATCH_PARENT;
-            if (popupShowing && !popup.isShowing()) {
-                popupShowing = false;
-                appliedPopupY = Integer.MIN_VALUE;
-            }
-            if (!popupShowing) {
-                popup.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, barY);
+            int barH = dp(44);
+            if (!popupShowing || !popup.isShowing()) {
+                popup.setWidth(width);
+                popup.setHeight(barH);
+                popup.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, targetPopupY);
                 popupShowing = true;
-                appliedPopupY = barY;
-                Log.i(TAG, "popup shown barY=" + barY);
-            } else if (barY != appliedPopupY) {
-                popup.update(0, barY, width, barH, true);
-                appliedPopupY = barY;
+                appliedPopupY = targetPopupY;
+                decor.requestLayout();
+            } else if (targetPopupY != appliedPopupY) {
+                popup.update(0, targetPopupY, width, barH, true);
+                appliedPopupY = targetPopupY;
+                decor.requestLayout();
             }
         } catch (Throwable t) {
-            Log.w(TAG, "updateOverlayNow failed", t);
-            try { if (popupShowing) { popup.dismiss(); popupShowing = false; } } catch (Throwable ignored) { }
-            appliedPopupY = Integer.MIN_VALUE;
+            Log.w(TAG, "syncPopupPosition failed", t);
+            dismissPopup();
         }
+    }
+
+    private void dismissPopup() {
+        try { if (popupShowing && popup.isShowing()) popup.dismiss(); } catch (Throwable ignored) { }
+        popupShowing = false;
+        appliedPopupY = Integer.MIN_VALUE;
     }
 
     private void dispose() {
         stop();
-        main.removeCallbacks(overlayTick);
-        try { if (popupShowing) { popup.dismiss(); popupShowing = false; } } catch (Throwable ignored) { }
-        appliedPopupY = Integer.MIN_VALUE;
+        targetPopupY = -1;
+        dismissPopup();
+        try {
+            if (ime.getWindow() != null && ime.getWindow().getWindow().getDecorView() != null) {
+                ime.getWindow().getWindow().getDecorView().requestLayout();
+            }
+        } catch (Throwable ignored) { }
     }
 
     private void start() {
