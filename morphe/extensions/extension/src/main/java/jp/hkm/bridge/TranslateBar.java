@@ -47,6 +47,7 @@ public final class TranslateBar implements ServiceConnection {
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final LinearLayout row;
     private final PopupWindow popup;
+    private PopupWindow langPopup;
     private final Switch toggle;
     private final TextView preview, original, srcBtn, tgtBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
@@ -212,47 +213,92 @@ public final class TranslateBar implements ServiceConnection {
         tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(LanguageSettings.target(ime), jaUi()) + "▾");
     }
 
-    private void showLanguageMenu(boolean sourceSelector, View anchor) {
+    private void showLanguageMenu(final boolean sourceSelector, View anchor) {
         try {
-            Context themed = new ContextThemeWrapper(ime, android.R.style.Theme_Material_Light);
-            PopupMenu menu = new PopupMenu(themed, anchor);
-            String[] codes = sourceSelector ? Languages.sourceCodes() : Languages.targetCodes();
-            String[] labels = sourceSelector ? Languages.sourceLabels() : Languages.targetLabels();
-            String current = sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime);
-            for (int i = 0; i < codes.length; i++) {
-                android.view.MenuItem item = menu.getMenu().add(0, i, i, Languages.displayLabel(codes[i], jaUi()));
-                item.setCheckable(true);
+            if (langPopup != null && langPopup.isShowing()) {
+                langPopup.dismiss();
+                langPopup = null;
+                return;
             }
-            menu.getMenu().setGroupCheckable(0, true, true);
-            for (int i = 0; i < codes.length; i++) {
-                if (codes[i].equals(current)) {
-                    android.view.MenuItem item = menu.getMenu().findItem(i);
-                    if (item != null) item.setChecked(true);
+            final String[] codes = sourceSelector ? Languages.sourceCodes() : Languages.targetCodes();
+            final String current = sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime);
+            ListView list = new ListView(ime);
+            list.setDividerHeight(1);
+            list.setBackgroundColor(COLOR_BAR);
+            list.setCacheColorHint(COLOR_BAR);
+            list.setFocusable(false);
+            list.setItemsCanFocus(false);
+            final int rowH = dp(42);
+            list.setAdapter(new android.widget.BaseAdapter() {
+                @Override public int getCount() { return codes.length; }
+                @Override public Object getItem(int position) { return codes[position]; }
+                @Override public long getItemId(int position) { return position; }
+                @Override public View getView(int position, View convertView, ViewGroup parent) {
+                    TextView tv = convertView instanceof TextView ? (TextView) convertView : label("", COLOR_TEXT);
+                    String label = Languages.displayLabel(codes[position], jaUi());
+                    boolean sel = codes[position].equals(current);
+                    tv.setText(sel ? label + " ✓" : label);
+                    tv.setTextColor(sel ? COLOR_ACCENT : COLOR_TEXT);
+                    tv.setTextSize(14);
+                    tv.setGravity(Gravity.CENTER_VERTICAL);
+                    tv.setBackgroundColor(COLOR_BAR);
+                    tv.setPadding(dp(14), 0, dp(14), 0);
+                    android.view.ViewGroup.LayoutParams lpv = tv.getLayoutParams();
+                    if (lpv == null) lpv = new android.view.ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH);
+                    lpv.height = rowH;
+                    tv.setLayoutParams(lpv);
+                    return tv;
                 }
-            }
-            menu.setOnMenuItemClickListener(item -> {
-                int idx = item.getItemId();
-                if (idx >= 0 && idx < codes.length) {
-                    String src = sourceSelector ? codes[idx] : LanguageSettings.source(ime);
-                    String tgt = sourceSelector ? LanguageSettings.target(ime) : codes[idx];
+            });
+
+            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+            if (decor == null) return;
+            int[] dScreen = new int[2], aScreen = new int[2], dWin = new int[2];
+            decor.getLocationOnScreen(dScreen);
+            anchor.getLocationOnScreen(aScreen);
+            decor.getLocationInWindow(dWin);
+            int barTopInWindow = (aScreen[1] - dScreen[1]) + dWin[1];
+            int xWin = (aScreen[0] - dScreen[0]) + dWin[0];
+            int maxH = dp(250);
+            int availAbove = barTopInWindow - dp(48);
+            int listH = Math.min(maxH, Math.max(dp(140), availAbove));
+            int yWin = barTopInWindow - listH;
+            if (yWin < dp(40)) { listH = Math.max(dp(120), barTopInWindow - dp(40)); yWin = barTopInWindow - listH; }
+
+            final PopupWindow menu = new PopupWindow(list, dp(200), listH, false);
+            menu.setFocusable(false);
+            menu.setTouchable(true);
+            menu.setOutsideTouchable(true);
+            menu.setClippingEnabled(false);
+            menu.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
+            menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+            langPopup = menu;
+
+            list.setOnItemClickListener((parent, view, position, id) -> {
+                try {
+                    String src = sourceSelector ? codes[position] : LanguageSettings.source(ime);
+                    String tgt = sourceSelector ? LanguageSettings.target(ime) : codes[position];
                     LanguageSettings.save(ime, src, tgt);
                     refreshLanguageButtons();
-                    preview.setText(ui("言語を変更しました", "Language updated"));
+                    menu.dismiss();
+                    if (langPopup == menu) langPopup = null;
                     if (enabled) {
                         revision++;
-                        int id = revision;
-                        if (!source.isEmpty()) main.postDelayed(() -> request(id), 120);
+                        int rid = revision;
+                        if (!source.trim().isEmpty()) main.postDelayed(() -> request(rid), 100);
+                        else preview.setText(hint());
                     }
-                }
-                return true;
+                } catch (Throwable ignored) { }
             });
-            menu.show();
+
+            menu.showAtLocation(decor, Gravity.TOP | Gravity.START, xWin, yWin);
+            Log.i(TAG, "lang popup shown non-focusable");
         } catch (Throwable t) {
             Log.w(TAG, "language menu failed", t);
         }
     }
 
-    /** Simple vector-drawn gear icon so no font glyph is required. */
+    /** Vector-drawn gear icon; independent of font glyphs. */
     private static final class GearIcon extends android.graphics.drawable.Drawable {
         private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Paint holePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -396,6 +442,7 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void dispose() {
+        try { if (langPopup != null) { langPopup.dismiss(); langPopup = null; } } catch (Throwable ignored) { }
         stop();
         targetPopupY = -1;
         dismissPopup();
