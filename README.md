@@ -66,7 +66,7 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 
 ## Build and verify / ビルドと検証
 
-Linux, JDK 21, Android SDK Platform 35, Build Tools 36.0.0, Bash, Python 3, curl, unzip and sha256sum are required. Set `JAVA_HOME` and `ANDROID_HOME`. / 上記のツールを用意し、JDK と Android SDK のルートを環境変数に設定します。
+Linux x86-64, JDK 21, Android SDK Platform 35, Build Tools 36.0.0, NDK 27.2.12479018 (r27c), Bash, Python 3, curl, tar, patch, unzip and sha256sum are required. Set `JAVA_HOME` and `ANDROID_HOME`. / 上記のツールを用意し、JDK と Android SDK のルートを環境変数に設定します。NDK を SDK 外に置く場合は `ANDROID_NDK_HOME` に絶対パスを指定します。
 
 ```sh
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -78,7 +78,22 @@ This builds the patch, tests a synthetic IME, applies the patch to Gboard and co
 Inputs / 使用する配布物：
 
 - [Google-signed Gboard 16.6.3.855170483 ARM64, third-party mirror / 第三者ミラー](https://github.com/SuperSaveGroup/GBoardAPK/releases/tag/16.6.3.855170483) — pinned SHA-256 and Google signing certificates. The output is **not** signed by Google. / 元 APK のハッシュと Google の署名証明書を検証します。出力 APK は Google 署名ではありません。
-- [Morphe Desktop 2.9.0](https://github.com/MorpheApp/morphe-desktop/releases/tag/v2.9.0) and [microPLaMo v2.0](https://github.com/IBA-HOK/microPLaMo/releases/tag/v2.0) — pinned SHA-256. Only the ARM64 JNI library is extracted from microPLaMo. / ハッシュを照合し、microPLaMo からは ARM64 推論ライブラリのみ取り出します。
+- [Morphe Desktop 2.9.0](https://github.com/MorpheApp/morphe-desktop/releases/tag/v2.9.0) and [microPLaMo generic ARM64 source](https://github.com/IBA-HOK/microPLaMo/tree/81bb905329c2306fbe244e2c584647e43830b75c) — pinned SHA-256. The unmodified source reproduces the previous v2.0 generic binary, unlike the v2.0 git tag. / 固定したソースに `companion/native/inference.patch` を適用し、生成した ARM64 JNI ライブラリの SHA-256 も検証します。
+
+### Native A/B test / 推論性能の比較
+
+The engine shares RoPE angles across heads and reuses only the fixed template prefix in the existing KV cache when the window cannot wrap. No input or translation cache is added. / 端末の CPU 数と、取得できる場合は Linux の `cpu_capacity` を使って推論スレッド数を選びます。最大4、情報不足時は利用可能な CPU 数を上限に従来の4を使用します。コアの固定は行いません。
+
+Use g++ and a local, verified model obtained under the [PLaMo license](https://plamo.preferredai.jp/info/plamo-community-license-en). / ライセンスに同意して取得・検証したモデルを指定します。モデルは CI では取得しません。
+
+```sh
+bash companion/fetch-engine.sh host
+python3 tests/benchmark-native.py build/native/baseline.so build/native/optimized.so "$MODEL"
+# Isolate the thread-count change; choose two available physical CPU IDs.
+taskset -c 0,1 python3 tests/benchmark-native.py build/native/optimized.so build/native/optimized.so "$MODEL" --optimized-threads 2
+```
+
+The first pass warms both contexts. Subsequent passes alternate order and check token equality, cancellation and reuse. Host timings do not predict Android latency. / 最初の一巡は測定から除き、以降は実行順を交互に変えます。出力トークンの一致と中断後の動作も確認します。PC 上の結果は Android 実機での測定値ではありません。
 
 After enabling both keyboards on a USB debugging device, run `./tests/device.sh` to verify separate UIDs and IME registrations without changing device settings. / USB デバッグ端末で両キーボードを有効にした後、`./tests/device.sh` で UID が異なることと入力方法の登録を確認できます。端末設定は変更しません。
 

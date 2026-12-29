@@ -122,6 +122,16 @@ public final class Models {
             this.licenseUrl = licenseUrl;
             this.installed = installed;
         }
+
+        // Keep in sync with MainActivity.render, detail and releaseLabel.
+        boolean sameDisplayAs(Status other) {
+            return state == other.state && percent == other.percent
+                && downloaded == other.downloaded && total == other.total
+                && prerelease == other.prerelease && installed == other.installed
+                && java.util.Objects.equals(error, other.error)
+                && java.util.Objects.equals(tag, other.tag)
+                && java.util.Objects.equals(asset, other.asset);
+        }
     }
 
     private Models() {}
@@ -655,9 +665,10 @@ public final class Models {
                 continue;
             }
             JSONObject checksum = null;
+            String checksumName = name + ".sha256";
             for (int j = 0; j < assets.length(); j++) {
                 JSONObject other = assets.optJSONObject(j);
-                if (other != null && (name + ".sha256").equals(other.optString("name", ""))) {
+                if (other != null && checksumName.equals(other.optString("name", ""))) {
                     checksum = other;
                     break;
                 }
@@ -671,7 +682,7 @@ public final class Models {
                 firstSha = checksumUrl;
             }
             String lower = name.toLowerCase(Locale.US);
-            if (lower.contains("q4-full") || lower.contains("q4_full") || lower.contains("full")) {
+            if (lower.contains("full")) {
                 preferred = asset;
                 preferredSha = checksumUrl;
                 break;

@@ -44,7 +44,7 @@ for old, new in zip(identities(original), identities(standalone)):
 with ZipFile(patched) as apk:
     lib = apk.getinfo('lib/arm64-v8a/libplamo3_nano.so')
     assert lib.compress_type == ZIP_STORED  # Gboard uses extractNativeLibs=false
-    assert hashlib.sha256(apk.read(lib)).hexdigest() == 'c37339b6e445891d0655608e6800aadbed24abc8e5cecdabc313447e1503af46'
+    assert hashlib.sha256(apk.read(lib)).hexdigest() == '04b32521876d27bb6bc34dffd01310b5ffd75abc02036f9ca7ba9da31eaebb6e'
     expected = {'jp/hkm/translator/' + name for name in (
         'MainActivity', 'TranslationService', 'ModelDownloadReceiver', 'ModelInstallJobService', 'Engine')}
     expected.update(['dev/plamo3nano/Plamo3Native', 'jp/hkm/bridge/TranslateBar'])

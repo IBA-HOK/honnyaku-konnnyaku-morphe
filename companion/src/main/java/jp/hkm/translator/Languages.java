@@ -169,15 +169,15 @@ public final class Languages {
 
     /** True for one of the concrete engine language codes. */
     public static boolean isLanguage(String code) {
-        if (code == null) {
-            return false;
+        return languageIndex(code) >= 0;
+    }
+
+    private static int languageIndex(String code) {
+        if (code == null) return -1;
+        for (int i = 0; i < OPTIONS.length; i++) {
+            if (OPTIONS[i][0].equals(code)) return i;
         }
-        for (String[] option : OPTIONS) {
-            if (option[0].equals(code)) {
-                return true;
-            }
-        }
-        return false;
+        return -1;
     }
 
     /**
@@ -248,27 +248,14 @@ public final class Languages {
 
     /** Spinner position for a source selection, defaulting to auto. */
     public static int sourceIndex(String code) {
-        String normalized = normalizeSource(code);
-        if (AUTO.equals(normalized)) {
-            return 0;
-        }
-        for (int i = 0; i < OPTIONS.length; i++) {
-            if (OPTIONS[i][0].equals(normalized)) {
-                return i + 1;
-            }
-        }
-        return 0;
+        if (code == null || code.isEmpty() || AUTO.equals(code)) return 0;
+        return languageIndex(code) + 1;
     }
 
     /** Spinner position for a target selection, defaulting to English. */
     public static int targetIndex(String code) {
-        String normalized = normalizeTarget(code);
-        for (int i = 0; i < OPTIONS.length; i++) {
-            if (OPTIONS[i][0].equals(normalized)) {
-                return i;
-            }
-        }
-        return targetIndex(DEFAULT_TARGET);
+        int index = languageIndex(code);
+        return index >= 0 ? index : languageIndex(DEFAULT_TARGET);
     }
 
     /**

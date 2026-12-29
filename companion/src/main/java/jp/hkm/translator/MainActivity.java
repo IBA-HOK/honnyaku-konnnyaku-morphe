@@ -61,6 +61,8 @@ public final class MainActivity extends Activity {
     private Spinner sourceSpinner;
     private Spinner targetSpinner;
     private Models.Status status;
+    private boolean statusRendered;
+    private boolean renderedJaUi;
     private boolean uiBuilt;
 
     @Override
@@ -103,14 +105,8 @@ public final class MainActivity extends Activity {
     private boolean jaUi() { return LanguageSettings.isJaUi(this); }
     private String ui(String ja, String en) { return LanguageSettings.ui(this, ja, en); }
 
-    private String[] labelsFor(boolean source) {
-        String[] codes = source ? Languages.sourceCodes() : Languages.targetCodes();
-        String[] out = new String[codes.length];
-        for (int i = 0; i < codes.length; i++) out[i] = Languages.displayLabel(codes[i], jaUi());
-        return out;
-    }
-
     private void buildUi() {
+        statusRendered = false;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(COLOR_BACKGROUND);
@@ -252,8 +248,15 @@ public final class MainActivity extends Activity {
         add(text(ui("翻訳元（入力）", "Source (from)"), 13, false, COLOR_MUTED), 14);
         sourceSpinner = new Spinner(this);
         sourceSpinner.setPrompt(ui("翻訳元の言語", "Source language"));
+        // Both lists have the same order; only the source includes Auto.
+        boolean japanese = jaUi();
+        String[] sources = Languages.sourceCodes();
+        for (int i = 0; i < sources.length; i++) {
+            sources[i] = Languages.displayLabel(sources[i], japanese);
+        }
+        String[] targets = java.util.Arrays.copyOfRange(sources, 1, sources.length);
         ArrayAdapter<String> sourceAdapter = new ArrayAdapter<>(
-            this, android.R.layout.simple_spinner_item, labelsFor(true));
+            this, android.R.layout.simple_spinner_item, sources);
         sourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sourceSpinner.setAdapter(sourceAdapter);
         add(sourceSpinner, 4);
@@ -262,7 +265,7 @@ public final class MainActivity extends Activity {
         targetSpinner = new Spinner(this);
         targetSpinner.setPrompt(ui("翻訳先の言語", "Target language"));
         ArrayAdapter<String> targetAdapter = new ArrayAdapter<>(
-            this, android.R.layout.simple_spinner_item, labelsFor(false));
+            this, android.R.layout.simple_spinner_item, targets);
         targetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         targetSpinner.setAdapter(targetAdapter);
         add(targetSpinner, 4);
@@ -308,8 +311,15 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException e) {
             return;
         }
+        Models.Status previous = status;
         status = current;
+        boolean japanese = jaUi();
+        if (statusRendered && renderedJaUi == japanese && current.sameDisplayAs(previous)) {
+            return;
+        }
         render(current);
+        renderedJaUi = japanese;
+        statusRendered = true;
     }
 
     private void render(Models.Status s) {

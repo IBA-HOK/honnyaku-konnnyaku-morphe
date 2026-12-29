@@ -73,6 +73,10 @@ final class ReceiveCard {
     private int layoutHeight;
     private View watchedDecor;
     private View watchedAnchor;
+    private final int[] dScreen = new int[2];
+    private final int[] aScreen = new int[2];
+    private final int[] dWin = new int[2];
+    private final Rect visibleFrame = new Rect();
     private final View.OnAttachStateChangeListener detachWatcher =
         new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) { }
@@ -91,6 +95,7 @@ final class ReceiveCard {
         this.pickSource = pickSource;
         this.pickTarget = pickTarget;
         this.closed = closed;
+        final boolean ja = LanguageSettings.isJaUi(ime);
 
         root = new LinearLayout(ime);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -104,8 +109,8 @@ final class ReceiveCard {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
-        sourceBtn = dropdownButton(ui("翻訳元の言語を変更", "Change source language"), pickSource);
-        sourceBtn.setText(ui("元: ▾", "Src: ▾"));
+        sourceBtn = dropdownButton(ui("翻訳元の言語を変更", "Change source language", ja), pickSource);
+        sourceBtn.setText(ui("元: ▾", "Src: ▾", ja));
         header.addView(sourceBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
 
         TextView arrow = new TextView(ime);
@@ -118,8 +123,8 @@ final class ReceiveCard {
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(26)));
 
-        targetBtn = dropdownButton(ui("翻訳先の言語を変更", "Change target language"), pickTarget);
-        targetBtn.setText(ui("先: ▾", "Tgt: ▾"));
+        targetBtn = dropdownButton(ui("翻訳先の言語を変更", "Change target language", ja), pickTarget);
+        targetBtn.setText(ui("先: ▾", "Tgt: ▾", ja));
         header.addView(targetBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
 
         TextView gap = new TextView(ime);
@@ -131,7 +136,7 @@ final class ReceiveCard {
         closeBtn.setTextSize(16);
         closeBtn.setGravity(Gravity.CENTER);
         closeBtn.setTextColor(stateColors(COLOR_ACCENT, COLOR_MUTED));
-        closeBtn.setContentDescription(ui("閉じる", "Close"));
+        closeBtn.setContentDescription(ui("閉じる", "Close", ja));
         closeBtn.setSaveEnabled(false);
         closeBtn.setFocusable(false);
         closeBtn.setFocusableInTouchMode(false);
@@ -155,7 +160,7 @@ final class ReceiveCard {
         // Visual captions only; the text views below carry the accessible label.
         translationCaption.setImportantForAccessibility(
             View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        translationCaption.setText(ui("訳文", "Translation"));
+        translationCaption.setText(ui("訳文", "Translation", ja));
 
         translationView = contentText();
         translationView.setTextSize(16);
@@ -169,7 +174,7 @@ final class ReceiveCard {
         originalCaption.setEllipsize(TextUtils.TruncateAt.END);
         originalCaption.setImportantForAccessibility(
             View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        originalCaption.setText(ui("原文", "Original"));
+        originalCaption.setText(ui("原文", "Original", ja));
         originalCaption.setPadding(0, dp(6), 0, 0);
 
         originalView = contentText();
@@ -273,10 +278,11 @@ final class ReceiveCard {
     public void setLanguages(String sourceLabel, String targetLabel) {
         String from = sourceLabel == null ? "" : sourceLabel;
         String to = targetLabel == null ? "" : targetLabel;
-        sourceBtn.setText(ui("元:", "Src:") + from + " ▾");
-        targetBtn.setText(ui("先:", "Tgt:") + to + " ▾");
-        sourceBtn.setContentDescription(ui("翻訳元の言語を変更", "Change source language") + ": " + from);
-        targetBtn.setContentDescription(ui("翻訳先の言語を変更", "Change target language") + ": " + to);
+        boolean ja = LanguageSettings.isJaUi(ime);
+        sourceBtn.setText(ui("元:", "Src:", ja) + from + " ▾");
+        targetBtn.setText(ui("先:", "Tgt:", ja) + to + " ▾");
+        sourceBtn.setContentDescription(ui("翻訳元の言語を変更", "Change source language", ja) + ": " + from);
+        targetBtn.setContentDescription(ui("翻訳先の言語を変更", "Change target language", ja) + ": " + to);
     }
 
     /**
@@ -288,15 +294,16 @@ final class ReceiveCard {
         try {
             final String safeOriginal = original == null ? "" : original;
             final String safeTranslation = translationOrStatus == null ? "" : translationOrStatus;
+            final boolean ja = LanguageSettings.isJaUi(ime);
 
             final String translationLabel = success
-                ? ui("訳文", "Translation") : ui("状態", "Status");
+                ? ui("訳文", "Translation", ja) : ui("状態", "Status", ja);
             translationCaption.setText(translationLabel);
             translationView.setText(safeTranslation);
             translationView.setTextColor(success ? COLOR_ACCENT : COLOR_MUTED);
             translationView.setContentDescription(translationLabel + ": " + safeTranslation);
 
-            final String originalLabel = ui("原文", "Original");
+            final String originalLabel = ui("原文", "Original", ja);
             originalCaption.setText(originalLabel);
             originalView.setText(safeOriginal);
             originalView.setContentDescription(originalLabel + ": " + safeOriginal);
@@ -380,9 +387,6 @@ final class ReceiveCard {
                 || anchor.getWidth() <= 0 || anchor.getHeight() <= 0) return false;
 
         // The anchor is measured on screen, then expressed in the IME window we attach to.
-        int[] dScreen = new int[2];
-        int[] aScreen = new int[2];
-        int[] dWin = new int[2];
         decor.getLocationOnScreen(dScreen);
         anchor.getLocationOnScreen(aScreen);
         decor.getLocationInWindow(dWin);
@@ -390,7 +394,7 @@ final class ReceiveCard {
         int barTopWin = aScreen[1] - dScreen[1] + dWin[1];
         int xWin = aScreen[0] - dScreen[0] + dWin[0];
 
-        Rect visibleFrame = new Rect();
+        visibleFrame.setEmpty();
         decor.getWindowVisibleDisplayFrame(visibleFrame);
         if (visibleFrame.isEmpty()) {
             visibleFrame.set(0, 0, ime.getResources().getDisplayMetrics().widthPixels,
@@ -545,8 +549,8 @@ final class ReceiveCard {
             new int[] { pressed, normal });
     }
 
-    private String ui(String ja, String en) {
-        return LanguageSettings.ui(ime, ja, en);
+    private static String ui(String ja, String en, boolean jaUi) {
+        return jaUi ? ja : en;
     }
 
     private int dp(float value) {

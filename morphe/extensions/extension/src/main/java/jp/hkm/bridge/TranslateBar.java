@@ -229,8 +229,9 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void refreshLanguageButtons() {
-        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(LanguageSettings.source(ime), jaUi()) + "▾");
-        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(LanguageSettings.target(ime), jaUi()) + "▾");
+        boolean ja = jaUi();
+        srcBtn.setText(ui("元:", "Src:", ja) + Languages.displayLabel(LanguageSettings.source(ime), ja) + "▾");
+        tgtBtn.setText(ui("先:", "Tgt:", ja) + Languages.displayLabel(LanguageSettings.target(ime), ja) + "▾");
     }
 
     private void showLanguageMenu(final boolean sourceSelector, View anchor) {
@@ -266,8 +267,9 @@ public final class TranslateBar implements ServiceConnection {
 
     private void refreshReceiveButtons() {
         if (receiveCard != null) {
-            receiveCard.setLanguages(Languages.displayLabel(receivedFrom, jaUi()),
-                Languages.displayLabel(receivedTo, jaUi()));
+            boolean ja = jaUi();
+            receiveCard.setLanguages(Languages.displayLabel(receivedFrom, ja),
+                Languages.displayLabel(receivedTo, ja));
         }
     }
 
@@ -453,6 +455,7 @@ public final class TranslateBar implements ServiceConnection {
 
     private boolean jaUi() { return LanguageSettings.isJaUi(ime); }
     private String ui(String ja, String en) { return LanguageSettings.ui(ime, ja, en); }
+    private String ui(String ja, String en, boolean jaUi) { return jaUi ? ja : en; }
 
     private int dp(float value) {
         return Math.round(value * ime.getResources().getDisplayMetrics().density);
@@ -462,21 +465,24 @@ public final class TranslateBar implements ServiceConnection {
     private int appliedPopupY = Integer.MIN_VALUE;
     private int targetPopupY = -1;
     private final InputMethodService.Insets tmpInsets = new InputMethodService.Insets();
+    private final android.graphics.Rect touchRect = new android.graphics.Rect();
+    private final Runnable popupSync = this::syncPopupPosition;
 
     /** Runs inside onComputeInsets exit: only writes Insets fields, never touches windows. */
     private void extendReportedInsets(InputMethodService.Insets insets) {
         if (measuringInsets) return;
         View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
         EditorInfo info = ime.getCurrentInputEditorInfo();
+        boolean supported = allowed(info);
         boolean safe = decor != null && ime.getWindow().isShowing() && decor.getWindowToken() != null
-            && !ime.isFullscreenMode() && allowed(info);
+            && !ime.isFullscreenMode() && supported;
         int kbTop = insets.contentTopInsets;
         if (kbTop <= 0 && !insets.touchableRegion.isEmpty()) kbTop = insets.touchableRegion.getBounds().top;
         int barH = dp(48);
         int top = kbTop - barH;
         if (!safe || kbTop <= 0 || top < dp(40)) {
             targetPopupY = -1;
-            if (!allowed(info) && enabled) stop();
+            if (!supported && enabled) stop();
             schedulePopupSync();
             return;
         }
@@ -493,7 +499,8 @@ public final class TranslateBar implements ServiceConnection {
         insets.contentTopInsets = reportTop;
         insets.visibleTopInsets = insets.visibleTopInsets > 0 ? Math.min(insets.visibleTopInsets, reportTop) : reportTop;
         insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-        insets.touchableRegion.union(new android.graphics.Rect(0, reportTop, decor.getWidth(), kbTop));
+        touchRect.set(0, reportTop, decor.getWidth(), kbTop);
+        insets.touchableRegion.union(touchRect);
         schedulePopupSync();
     }
 
@@ -506,7 +513,7 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void schedulePopupSync() {
-        main.post(this::syncPopupPosition);
+        main.post(popupSync);
     }
 
     private void syncPopupPosition() {
@@ -608,8 +615,6 @@ public final class TranslateBar implements ServiceConnection {
         receiveRevision++;
         receivedIn = null;
         receivedText = "";
-        refreshLanguageButtons();
-        refreshReceiveButtons();
         main.removeCallbacks(checkConversation);
         resetDraft();
         cancelTranslation(null);
@@ -653,11 +658,13 @@ public final class TranslateBar implements ServiceConnection {
 
     private void refreshConversationControls() {
         boolean receiving = receiveCard != null;
+        boolean ja = jaUi();
         toggle.setEnabled(true);
         toggleCol.setVisibility(View.VISIBLE);
-        receiveBtn.setText(receiving ? ui("受信を\n閉じる", "Close\nreceived") : ui("受信\nを翻訳", "Translate\nreceived"));
-        receiveBtn.setContentDescription(receiving ? ui("受信を閉じる", "Close received translation")
-            : ui("受信を翻訳", "Translate received text"));
+        receiveBtn.setText(receiving ? ui("受信を\n閉じる", "Close\nreceived", ja)
+            : ui("受信\nを翻訳", "Translate\nreceived", ja));
+        receiveBtn.setContentDescription(receiving ? ui("受信を閉じる", "Close received translation", ja)
+            : ui("受信を翻訳", "Translate received text", ja));
         refreshLanguageButtons();
         refreshReceiveButtons();
     }
@@ -927,8 +934,9 @@ public final class TranslateBar implements ServiceConnection {
             int id = ++revision;
             original.setText(next);
             original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-            preview.setText(next.trim().isEmpty() ? ui("短い単語・文を入力してください", "Type a short phrase") : ui("翻訳中…", "Translating…"));
-            if (!next.trim().isEmpty()) main.postDelayed(() -> request(id), 280);
+            String trimmed = next.trim();
+            preview.setText(trimmed.isEmpty() ? ui("短い単語・文を入力してください", "Type a short phrase") : ui("翻訳中…", "Translating…"));
+            if (!trimmed.isEmpty()) main.postDelayed(() -> request(id), 280);
         }
     }
 

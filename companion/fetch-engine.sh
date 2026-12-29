@@ -1,90 +1,55 @@
 #!/usr/bin/env bash
-# Fetch the microPLaMo v2.0 Android JNI engine and place it in the companion jniLibs.
-#
-# Only libplamo3_nano.so is extracted; the rest of the upstream APK is discarded.
-# Both the APK and the extracted library are verified against pinned SHA-256 values,
-# so a changed/re-uploaded upstream asset fails instead of silently entering a build.
-#
-# Usage: companion/fetch-engine.sh
-# Requirements: curl (or wget), unzip, sha256sum (or shasum)
+# Build the generic API 28 engine. The v2.0 tag itself has a different JNI API.
 set -euo pipefail
-
-UPSTREAM_RELEASE="v2.0"
-UPSTREAM_ASSET="MicroPlamo-arm64-v8a-generic.apk"
-UPSTREAM_URL="https://github.com/IBA-HOK/microPLaMo/releases/download/${UPSTREAM_RELEASE}/${UPSTREAM_ASSET}"
-
-# SHA-256 of the unmodified v2.0 release asset:
-#   https://github.com/IBA-HOK/microPLaMo/releases/download/v2.0/MicroPlamo-arm64-v8a-generic.apk
-APK_SHA256="c05499849a509c9080276aba5beabdadbf19f2a8acd4c2d9e7e9ce3cf364e4d4"
-
-# SHA-256 of lib/arm64-v8a/libplamo3_nano.so inside that APK.
-LIBRARY_SHA256="c37339b6e445891d0655608e6800aadbed24abc8e5cecdabc313447e1503af46"
-LIBRARY_MEMBER="lib/arm64-v8a/libplamo3_nano.so"
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST_DIR="${SCRIPT_DIR}/src/main/jniLibs/arm64-v8a"
-DEST="${DEST_DIR}/libplamo3_nano.so"
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/microplamo-fetch.XXXXXX")"
-trap 'rm -rf "${TMP_DIR}"' EXIT
-APK="${TMP_DIR}/${UPSTREAM_ASSET}"
-EXTRACTED="${TMP_DIR}/libplamo3_nano.so"
-
-sha256_of() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
-    elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{print $1}'
-    else
-        echo "error: sha256sum or shasum is required" >&2
-        exit 1
-    fi
-}
-
-if [[ -f "$DEST" && "$(sha256_of "$DEST")" == "$LIBRARY_SHA256" ]]; then
-    echo "Verified cached microPLaMo ${UPSTREAM_RELEASE} library"
+cd "$(dirname "$0")"
+root=$PWD
+rev=81bb905329c2306fbe244e2c584647e43830b75c
+source_sha=8d9f6b8ef50fac839b542cd857220e19775ca513cdee2166f74457626e66557f
+library_sha=04b32521876d27bb6bc34dffd01310b5ffd75abc02036f9ca7ba9da31eaebb6e
+cache="$root/../build/native"
+archive="$cache/$rev.tar.gz"
+dest="$root/src/main/jniLibs/arm64-v8a/libplamo3_nano.so"
+mode=${1:-android}
+case "$mode" in
+    android)
+        if [[ -f $dest && $dest -nt native/inference.patch && $dest -nt fetch-engine.sh ]] &&
+           echo "$library_sha  $dest" | sha256sum --check --status; then
+            echo 'Verified cached optimized microPLaMo library'
+            exit 0
+        fi
+        ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?}/ndk/27.2.12479018}
+        compiler="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++"
+        [[ -x $compiler ]] || { echo 'Install Android NDK 27.2.12479018 or set ANDROID_NDK_HOME' >&2; exit 1; } ;;
+    host) ;;
+    *) echo 'Usage: fetch-engine.sh [android|host]' >&2; exit 2 ;;
+esac
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/build.XXXXXXXX")
+trap 'rm -rf -- "${work:?}"' EXIT
+if [[ ! -f $archive ]]; then
+    curl -fsSL --retry 3 --proto '=https' "https://codeload.github.com/IBA-HOK/microPLaMo/tar.gz/$rev" -o "$work/source.tar.gz"
+    echo "$source_sha  $work/source.tar.gz" | sha256sum -c -
+    mv "$work/source.tar.gz" "$archive"
+fi
+echo "$source_sha  $archive" | sha256sum -c -
+cd "$work"
+tar xzf "$archive" --strip-components=1 --no-same-owner \
+    "microPLaMo-$rev/engine" "microPLaMo-$rev/android_app/app/src/main/cpp"
+if [[ $mode == host ]]; then
+    host_flags=(-std=c++17 -O3 -march=native -pthread -shared -fPIC engine/plamo3_nano.cpp -lm)
+    "${CXX:-g++}" "${host_flags[@]}" -o "$cache/baseline.so"
+fi
+patch --batch --fuzz=0 -p1 < "$root/native/inference.patch"
+if [[ $mode == host ]]; then
+    "${CXX:-g++}" "${host_flags[@]}" -o "$cache/optimized.so"
     exit 0
 fi
-
-if command -v unzip >/dev/null 2>&1; then
-    EXTRACT=(unzip -p)
-elif command -v python3 >/dev/null 2>&1; then
-    EXTRACT=(python3 -c 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))')
-else
-    echo "error: unzip or python3 is required" >&2
-    exit 1
-fi
-
-echo "Downloading microPLaMo ${UPSTREAM_RELEASE} Android engine..."
-if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 3 --retry-delay 2 -o "${APK}" "${UPSTREAM_URL}"
-elif command -v wget >/dev/null 2>&1; then
-    wget -O "${APK}" "${UPSTREAM_URL}"
-else
-    echo "error: curl or wget is required" >&2
-    exit 1
-fi
-
-ACTUAL_APK_SHA256="$(sha256_of "${APK}")"
-if [[ "${ACTUAL_APK_SHA256}" != "${APK_SHA256}" ]]; then
-    echo "error: ${UPSTREAM_ASSET} SHA-256 mismatch" >&2
-    echo "  expected: ${APK_SHA256}" >&2
-    echo "  actual:   ${ACTUAL_APK_SHA256}" >&2
-    exit 1
-fi
-
-"${EXTRACT[@]}" "${APK}" "${LIBRARY_MEMBER}" > "${EXTRACTED}"
-
-ACTUAL_LIBRARY_SHA256="$(sha256_of "${EXTRACTED}")"
-if [[ "${ACTUAL_LIBRARY_SHA256}" != "${LIBRARY_SHA256}" ]]; then
-    echo "error: ${LIBRARY_MEMBER} SHA-256 mismatch" >&2
-    echo "  expected: ${LIBRARY_SHA256}" >&2
-    echo "  actual:   ${ACTUAL_LIBRARY_SHA256}" >&2
-    exit 1
-fi
-
-mkdir -p "${DEST_DIR}"
-cp "${EXTRACTED}" "${DEST}.tmp"
-mv "${DEST}.tmp" "${DEST}"
-echo "Installed ${DEST}"
-echo "  APK SHA-256:     ${APK_SHA256}"
-echo "  Library SHA-256: ${LIBRARY_SHA256}"
+# Preserve upstream runtime NEON/SDOT dispatch, static libc++ and 16 KiB pages.
+"$compiler" -std=c++17 -O3 -flto -fno-exceptions -fno-rtti -fno-math-errno -ffp-contract=fast \
+    -march=armv8-a -DPLAMO3_TARGET_DEVICE=2 -ffunction-sections -fdata-sections \
+    -Iengine -shared -fPIC -static-libstdc++ android_app/app/src/main/cpp/plamo3_jni.cpp \
+    engine/plamo3_nano.cpp engine/plamo3_convert.cpp -Wl,--gc-sections -Wl,--strip-all \
+    -Wl,-z,max-page-size=16384 -llog -lm -o libplamo3_nano.so
+echo "$library_sha  libplamo3_nano.so" | sha256sum -c -
+mkdir -p "$(dirname "$dest")"
+mv libplamo3_nano.so "$dest"

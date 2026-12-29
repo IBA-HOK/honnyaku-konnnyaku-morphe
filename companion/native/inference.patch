@@ -1,0 +1,78 @@
+--- a/engine/plamo3_nano.cpp
++++ b/engine/plamo3_nano.cpp
+@@ -849,4 +849,14 @@
+
++    // Only the constant template, never IDs from user input. Reuse the existing
++    // causal KV slots only if no layer can wrap within the context window.
++    std::vector<int32_t> template_ids;
++    bool template_ready = false;
++    std::vector<float> rope_cos[2], rope_sin[2];
++
+     void init_rope() {
+         int dh = (int)hdr.head_dim / 2;
++        for (int kind = 0; kind < 2; ++kind) {
++            rope_cos[kind].resize(dh);
++            rope_sin[kind].resize(dh);
++        }
+         inv_freq_local.resize(dh);
+@@ -872,3 +882,3 @@
+
+-    inline void apply_rope(float* v, int pos, bool is_full) const {
++    void prepare_rope(int pos, bool is_full) {
+         int dh = (int)hdr.head_dim / 2;
+@@ -878,4 +888,12 @@
+             float ang = (float)pos * invf[i];
+-            float c = cosf(ang) * conc;
+-            float s = sinf(ang) * conc;
++            rope_cos[is_full][i] = cosf(ang) * conc;
++            rope_sin[is_full][i] = sinf(ang) * conc;
++        }
++    }
++
++    inline void apply_rope(float* v, bool is_full) const {
++        int dh = (int)hdr.head_dim / 2;
++        for (int i = 0; i < dh; ++i) {
++            float c = rope_cos[is_full][i];
++            float s = rope_sin[is_full][i];
+             float x1 = v[i];
+@@ -900,2 +918,5 @@
+         // 2. Transformer layers
++        // Identical for all Q/K heads and layers of each attention kind.
++        prepare_rope(pos, false);
++        prepare_rope(pos, true);
+         for (uint32_t l = 0; l < hdr.num_layers; ++l) {
+@@ -918,6 +939,6 @@
+                 rms_norm(q_ptr + hd * HD, lw.q_norm, q_ptr + hd * HD, HD, hdr.rms_norm_eps);
+-                apply_rope(q_ptr + hd * HD, pos, lkv.is_full);
++                apply_rope(q_ptr + hd * HD, lkv.is_full);
+             }
+             rms_norm(k_ptr, lw.k_norm, k_ptr, HD, hdr.rms_norm_eps);
+-            apply_rope(k_ptr, pos, lkv.is_full);
++            apply_rope(k_ptr, lkv.is_full);
+
+@@ -1114,2 +1135,5 @@
+     std::string prompt = "<|plamo:bos|><|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input";
++    if (ctx->template_ids.empty() && ctx->hdr.window_size >= (uint32_t)ctx->max_ctx) {
++        ctx->tok.encode(prompt, ctx->template_ids);
++    }
+     if (src_lang && src_lang[0]) {
+@@ -1133,4 +1157,8 @@
+     double t0 = now_ms();
+-    int pos = 0;
+-    for (size_t i = 0; i < ids.size(); ++i) {
++    const auto& prefix = ctx->template_ids;
++    bool matches = !prefix.empty() && prefix.size() < ids.size()
++        && std::equal(prefix.begin(), prefix.end(), ids.begin());
++    int pos = matches && ctx->template_ready ? (int)prefix.size() : 0;
++    ctx->template_ready = false;
++    for (size_t i = pos; i < ids.size(); ++i) {
+         bool last = (i + 1 == ids.size());
+@@ -1138,2 +1166,3 @@
+     }
++    ctx->template_ready = matches;
+     double t1 = now_ms();
+@@ -1159,3 +1188,3 @@
+         std::string piece = ctx->tok.decode_token(next_id);
+-        result += piece;
++        if (out_buf && out_buf_cap > 0) result += piece;
+         gen++;

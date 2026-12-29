@@ -226,7 +226,10 @@ public final class TranslationService extends Service {
                 runningLane = lane;
                 try {
                     if (!isCurrent(lane, request)) return;
-                    String result = engine.translate(model, text, sourceLang, targetLang).trim();
+                    String result = engine.translate(
+                        model, text, sourceLang, targetLang,
+                        () -> isCurrent(lane, request)
+                    ).trim();
                     if (!isCurrent(lane, request)) return; // cancelled decodes can yield partial text
                     reply(
                         client, id, arg2, !result.isEmpty(),

@@ -159,6 +159,7 @@ public class TranslationTest {
         }
         String[] targets = Languages.targetCodes();
         for (int i = 0; i < targets.length; i++) {
+            assert sources[i + 1].equals(targets[i]); // Settings reuses source labels after Auto.
             assert Languages.targetCodeAt(i).equals(targets[i]);
             assert Languages.targetIndex(targets[i]) == i;
         }
@@ -166,7 +167,9 @@ public class TranslationTest {
         assert Languages.sourceCodeAt(999).equals("auto");
         assert Languages.targetCodeAt(-1).equals("en");
         assert Languages.targetCodeAt(999).equals("en");
-        assert Languages.sourceIndex("bogus") == 0;
-        assert Languages.targetIndex("bogus") == 1;
+        for (String code : new String[]{null, "", "auto", "bogus"}) {
+            assert Languages.sourceIndex(code) == 0;
+            assert Languages.targetIndex(code) == 1;
+        }
     }
 }

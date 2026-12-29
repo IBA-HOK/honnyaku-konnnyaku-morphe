@@ -5,10 +5,11 @@ import dev.plamo3nano.Plamo3Native;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Local multilingual translation backed by microPLaMo's {@code libplamo3_nano.so}
- * (upstream release v2.0, arm64-v8a). Run {@code companion/fetch-engine.sh} once to
+ * (optimized generic ARM64 build). Run {@code companion/fetch-engine.sh} once to
  * place the native library in {@code src/main/jniLibs/arm64-v8a/}.
  *
  * <p>Source and target codes come from {@link Languages}. An auto source is sent to
@@ -34,12 +35,6 @@ public final class Engine {
      * range and keeps the KV cache small enough for lower-memory arm64 devices.
      */
     private static final int MAX_CONTEXT = 2048;
-
-    /**
-     * The upstream Android app always opens with four threads (one per big core on
-     * the devices it targets); using fewer would leave CPU performance unused.
-     */
-    private static final int NUM_THREADS = 4;
 
     /** Inputs at or below this many UTF-16 chars get a bounded generation budget. */
     private static final int SHORT_INPUT_MAX_CHARS = 96;
@@ -76,6 +71,20 @@ public final class Engine {
     public synchronized String translate(
         File model, String text, String sourceLang, String targetLang
     ) throws Exception {
+        return translate(model, text, sourceLang, targetLang, null);
+    }
+
+    /**
+     * Package-private variant for {@link TranslationService}: {@code isCurrent}
+     * is consulted after the model is open and before native decoding, so a
+     * request that went stale while {@link #ensureModelLoaded} opened the model
+     * does not spend a full decode. A {@code null} check keeps the public
+     * contract that {@link #cancel()} only affects an already running decode.
+     */
+    synchronized String translate(
+        File model, String text, String sourceLang, String targetLang,
+        BooleanSupplier isCurrent
+    ) throws Exception {
         if (model == null) {
             throw new IllegalArgumentException("model == null");
         }
@@ -91,15 +100,19 @@ public final class Engine {
 
         final String path = model.getAbsolutePath();
         ensureModelLoaded(model, path);
-
-        final StringBuilder result = new StringBuilder(text.length() + 64);
-        final String srcLang = Languages.nativeSource(sourceLang);
+        final int textLength = text.length();
+        // Source was already validated above; avoid scanning the catalog twice.
+        final String srcLang = sourceLang == null || Languages.AUTO.equals(sourceLang) ? "" : sourceLang;
         final String tgtLang = targetLang;
         final String form = Languages.formForTarget(tgtLang);
         // Keep short, interactive inputs from generating or looping indefinitely.
         final int maxNewTokens =
-            text.length() <= SHORT_INPUT_MAX_CHARS ? SHORT_INPUT_MAX_NEW_TOKENS : 0;
+            textLength <= SHORT_INPUT_MAX_CHARS ? SHORT_INPUT_MAX_NEW_TOKENS : 0;
+        final StringBuilder result = new StringBuilder(textLength + 64);
         final long startGeneration = generation;
+        if (isCurrent != null && !isCurrent.getAsBoolean()) {
+            return "";
+        }
 
         final String summary;
         try {
@@ -187,7 +200,7 @@ public final class Engine {
 
         final long newHandle;
         try {
-            newHandle = Plamo3Native.nativeOpen(path, MAX_CONTEXT, NUM_THREADS);
+            newHandle = Plamo3Native.nativeOpen(path, MAX_CONTEXT, InferenceThreads.forNativeOpen());
         } catch (LinkageError error) {
             throw new IOException(
                 "microPLaMo native library is unavailable; run companion/fetch-engine.sh "
