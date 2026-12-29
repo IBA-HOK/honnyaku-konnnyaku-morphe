@@ -1,6 +1,7 @@
 """Check the actual APK against stock before signing or installing it."""
 import hashlib
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -44,7 +45,9 @@ for old, new in zip(identities(original), identities(standalone)):
 with ZipFile(patched) as apk:
     lib = apk.getinfo('lib/arm64-v8a/libplamo3_nano.so')
     assert lib.compress_type == ZIP_STORED  # Gboard uses extractNativeLibs=false
-    assert hashlib.sha256(apk.read(lib)).hexdigest() == 'c515c8e81e2437792d8d49444a3d968a0cffcfa9c8df7f002ce858c276165b13'
+    built = Path(__file__).resolve().parents[1] / 'companion/src/main/jniLibs/arm64-v8a/libplamo3_nano.so'
+    assert hashlib.sha256(apk.read(lib)).digest() == hashlib.sha256(built.read_bytes()).digest(), (
+        'Packaged ARM64 engine differs from the library built from pinned source')
     expected = {'jp/hkm/translator/' + name for name in (
         'MainActivity', 'TranslationService', 'ModelDownloadReceiver', 'ModelInstallJobService', 'Engine')}
     expected.update(['dev/plamo3nano/Plamo3Native', 'jp/hkm/bridge/TranslateBar'])

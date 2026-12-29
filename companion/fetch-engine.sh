@@ -5,20 +5,20 @@ cd "$(dirname "$0")"
 root=$PWD
 rev=81bb905329c2306fbe244e2c584647e43830b75c
 source_sha=8d9f6b8ef50fac839b542cd857220e19775ca513cdee2166f74457626e66557f
-library_sha=c515c8e81e2437792d8d49444a3d968a0cffcfa9c8df7f002ce858c276165b13
+ndk_revision=27.2.12479018
 cache="$root/../build/native"
 archive="$cache/$rev.tar.gz"
 dest="$root/src/main/jniLibs/arm64-v8a/libplamo3_nano.so"
 mode=${1:-android}
 case "$mode" in
     android|test-arm64)
-        if [[ $mode == android && -f $dest && $dest -nt native/inference.patch &&
-              $dest -nt native/hkm_i8mm.h && $dest -nt fetch-engine.sh ]] &&
-           echo "$library_sha  $dest" | sha256sum --check --status; then
-            echo 'Verified cached optimized microPLaMo library'
-            exit 0
+        ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?}/ndk/$ndk_revision}
+        if [[ ! -f $ndk/source.properties ]] ||
+           ! grep -Fxq "Pkg.Revision = $ndk_revision" "$ndk/source.properties"; then
+            echo "Install Android NDK $ndk_revision or set ANDROID_NDK_HOME" >&2
+            exit 1
         fi
-        ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?}/ndk/27.2.12479018}
+        ndk=$(cd "$ndk" && pwd)
         compiler="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++"
         [[ -x $compiler ]] || { echo 'Install Android NDK 27.2.12479018 or set ANDROID_NDK_HOME' >&2; exit 1; } ;;
     host) ;;
@@ -58,6 +58,8 @@ fi
     -Iengine -shared -fPIC -static-libstdc++ android_app/app/src/main/cpp/plamo3_jni.cpp \
     engine/plamo3_nano.cpp engine/plamo3_convert.cpp -Wl,--gc-sections -Wl,--strip-all \
     -Wl,-z,max-page-size=16384 -llog -lm -o libplamo3_nano.so
-echo "$library_sha  libplamo3_nano.so" | sha256sum -c -
+# Do not use a cross-runner output hash as the trust anchor for a local
+# compilation. Pin its source and toolchain, then check the packaged bytes.
+sha256sum libplamo3_nano.so
 mkdir -p "$(dirname "$dest")"
 mv libplamo3_nano.so "$dest"

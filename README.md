@@ -78,7 +78,7 @@ This builds the patch, tests a synthetic IME, applies the patch to Gboard and co
 Inputs / 使用する配布物：
 
 - [Google-signed Gboard 16.6.3.855170483 ARM64, third-party mirror / 第三者ミラー](https://github.com/SuperSaveGroup/GBoardAPK/releases/tag/16.6.3.855170483) — pinned SHA-256 and Google signing certificates. The output is **not** signed by Google. / 元 APK のハッシュと Google の署名証明書を検証します。出力 APK は Google 署名ではありません。
-- [Morphe Desktop 2.9.0](https://github.com/MorpheApp/morphe-desktop/releases/tag/v2.9.0) and [microPLaMo generic ARM64 source](https://github.com/IBA-HOK/microPLaMo/tree/81bb905329c2306fbe244e2c584647e43830b75c) — pinned SHA-256. The unmodified source reproduces the previous v2.0 generic binary, unlike the v2.0 git tag. / 固定したソースに `companion/native/inference.patch` を適用し、生成した ARM64 JNI ライブラリの SHA-256 も検証します。
+- [Morphe Desktop 2.9.0](https://github.com/MorpheApp/morphe-desktop/releases/tag/v2.9.0) and [microPLaMo generic ARM64 source](https://github.com/IBA-HOK/microPLaMo/tree/81bb905329c2306fbe244e2c584647e43830b75c) — pinned SHA-256. The APK check matches its engine bytes against the library built in the same run. / 固定したソースに `companion/native/inference.patch` を適用し、ビルドした ARM64 JNI ライブラリとAPK内のライブラリのSHA-256が一致するか検証します。
 
 ### Native A/B test / 推論性能の比較
 
