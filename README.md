@@ -19,7 +19,7 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 ### Translate a received message
 
 1. Copy the message in your chat app, open the reply editor, then tap **Translate received** on the HKM bar. The card shows the translation first, then the original. The initial pair is your usual pair inverted (your **Tgt** language becomes **Src**, and your **Src** becomes **Tgt**, using the device language when **Src** is Auto).
-2. Use the usual **Src** and **Tgt** buttons in their normal place on the left of the bar to change either language for what you are reading; both re-translate immediately. Changes here do not overwrite your usual sending settings.
+2. The card's top row has the source dropdown on the left and the target dropdown on the right. Change either to re-translate immediately; these do not change the bar's sending settings.
 3. The card stays open while you type your reply, so you can read it and use normal bar translation at the same time: pause typing, tap the preview translation on the bar to put it in the input field, and press send in the chat app. Close the card only with **×** or **受信を閉じる** / **Close received** (switching to another input field also closes it). Received text can be up to 480 UTF-16 units; copy a shorter excerpt if necessary. Sending still uses the current line before the cursor, up to 96 UTF-16 units.
 
 **Updating from v0.3.0–v0.3.2:** Those builds either drew inside Gboard's `inputArea` (top-of-screen untouchable bar) or crashed at startup. Root causes found via emulator testing: Gboard's `Application.onCreate` rejects non-Google signing certificates (`APK is signed by unrecognized certificates`), and `onComputeInsets` bytecode hooks were fragile. v0.3.3 disables Gboard's self-signature check during patching, never patches `onComputeInsets` in bytecode, and shows a `PopupWindow` positioned by querying Gboard's public `ime.onComputeInsets()`. Install the new APK over earlier HKM Keyboard releases (`adb install -r hkm-keyboard.apk`); your model and language settings are kept.
@@ -50,7 +50,7 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 ### 受信したメッセージを翻訳する
 
 1. チャットアプリでメッセージをコピーし、返信欄を開いて HKM バーの **受信を翻訳** をタップします。カードに訳文、原文の順で表示します。言語の初期値は通常の送信用ペアを反転したものです（通常の **先** が受信の **元**、通常の **元** が受信の **先** になります。通常の **元** が自動検出の場合は端末の言語になります）。
-2. バー左側のいつもの **元**・**先** ボタンで、受信側の言語をどちらも変更できます。変更するとすぐ翻訳し直します（送信用に保存した言語設定は書き換わりません）。
+2. カードの上段には、左に翻訳元・右に翻訳先のプルダウンがあります。どちらを選んでもすぐ翻訳し直します（バーの送信用言語設定は変わりません）。
 3. カードは返信を入力している間も消えません。上のカードで受信の訳を読みながら、下のバーで通常の翻訳が動きます（少し待ってバーの訳をタップして入力欄に入れ、チャットアプリで送信します）。カードを消すには右上の **×** か **受信を閉じる** を押します（別の入力欄へ移った場合も閉じます）。受信文は最大 480 UTF-16 単位です。長すぎる場合は一部分をコピーしてください。送信側の翻訳は従来どおりカーソル直前の行、最大 96 UTF-16 単位です。
 
 **v0.3.0〜v0.3.2 からの更新：** これらの旧版には、画面最上部に出て押せない／キーボードが起動時にクラッシュする問題がありました。エミュレータで原因を特定したところ、主因は (1) Gboard 本体の `Application.onCreate` が非公式署名を検出して例外を投げること、(2) `onComputeInsets` へのバイトコード差し込みの不備でした。v0.3.3 ではパッチ段階で Gboard の自己署名チェックを無効化し、`onComputeInsets` のバイトコード改変は行わず、公開メソッド `ime.onComputeInsets()` で取得したキーボード上端の直上に `PopupWindow` を表示する方式に変更しました。同じ署名のまま上書きインストールでき、モデルと言語設定は引き継がれます（`adb install -r hkm-keyboard.apk`）。

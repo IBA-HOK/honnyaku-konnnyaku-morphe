@@ -21,9 +21,8 @@ import jp.hkm.translator.LanguageSettings;
 /**
  * Non-focusable card displayed directly above the HKM IME bar.
  *
- * <p>The card only displays a received message: the translated text (or a
- * status message) above the full original. Language selectors stay on the main
- * bar outside the card, and that bar is also responsible for sending replies.
+ * <p>A slim header row holds the source dropdown on the left and the target
+ * dropdown on the right. The main bar below handles normal outgoing translation.
  *
  * <p>The card is a non-focusable {@link PopupWindow}, so the editor keeps focus
  * and its input connection. The original and translation are plain
@@ -38,6 +37,7 @@ final class ReceiveCard {
     private static final int COLOR_TEXT = 0xffffffff;
     private static final int COLOR_MUTED = 0xffb9c9df;
     private static final int COLOR_ACCENT = 0xff85ebdb;
+    private static final int COLOR_ACCENT_DARK = 0xff2f7d78;
     private static final int COLOR_DISABLED_BG = 0xff596273;
 
     private static final int MIN_CARD_HEIGHT_DP = 96;
@@ -46,12 +46,13 @@ final class ReceiveCard {
 
     private final InputMethodService ime;
     private final View anchor;
+    private final View.OnClickListener pickSource, pickTarget;
     private final Runnable closed;
 
     private final PopupWindow popup;
     private final LinearLayout root;
     private final LinearLayout header;
-    private final TextView titleView;
+    private final TextView sourceBtn, targetBtn;
     private final LinearLayout body;
     private final ScrollView scroll;
     private final TextView closeBtn;
@@ -82,15 +83,18 @@ final class ReceiveCard {
             }
         };
 
-    ReceiveCard(InputMethodService ime, View anchor, Runnable closed) {
+    ReceiveCard(InputMethodService ime, View anchor, View.OnClickListener pickSource,
+                View.OnClickListener pickTarget, Runnable closed) {
         this.ime = ime;
         this.anchor = anchor;
+        this.pickSource = pickSource;
+        this.pickTarget = pickTarget;
         this.closed = closed;
 
         root = new LinearLayout(ime);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BAR);
-        root.setPadding(dp(14), dp(6), dp(14), dp(10));
+        root.setPadding(dp(12), dp(4), dp(12), dp(8));
         root.setSaveEnabled(false);
         root.setFocusable(false);
         root.setFocusableInTouchMode(false);
@@ -99,24 +103,29 @@ final class ReceiveCard {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
-        titleView = new TextView(ime);
-        titleView.setText(ui("受信メッセージ", "Received message"));
-        titleView.setTextSize(12);
-        titleView.setTextColor(COLOR_MUTED);
-        titleView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        titleView.setSingleLine(true);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleView.setSaveEnabled(false);
-        titleView.setFocusable(false);
-        titleView.setFocusableInTouchMode(false);
-        titleView.setClickable(false);
-        titleView.setLongClickable(false);
-        header.addView(titleView,
-            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sourceBtn = dropdownButton(ui("翻訳元の言語を変更", "Change source language"), pickSource);
+        header.addView(sourceBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
+
+        TextView arrow = new TextView(ime);
+        arrow.setText("→");
+        arrow.setTextSize(11);
+        arrow.setTextColor(COLOR_MUTED);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setSaveEnabled(false);
+        arrow.setFocusable(false);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(26)));
+
+        targetBtn = dropdownButton(ui("翻訳先の言語を変更", "Change target language"), pickTarget);
+        header.addView(targetBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
+
+        TextView gap = new TextView(ime);
+        gap.setFocusable(false);
+        header.addView(gap, new LinearLayout.LayoutParams(dp(4), dp(26)));
 
         closeBtn = new TextView(ime);
         closeBtn.setText("×");
-        closeBtn.setTextSize(22);
+        closeBtn.setTextSize(16);
         closeBtn.setGravity(Gravity.CENTER);
         closeBtn.setTextColor(stateColors(COLOR_ACCENT, COLOR_MUTED));
         closeBtn.setContentDescription(ui("閉じる", "Close"));
@@ -124,15 +133,15 @@ final class ReceiveCard {
         closeBtn.setFocusable(false);
         closeBtn.setFocusableInTouchMode(false);
         closeBtn.setClickable(true);
-        closeBtn.setMinWidth(dp(48));
-        closeBtn.setMinHeight(dp(48));
+        closeBtn.setMinWidth(0);
+        closeBtn.setMinHeight(0);
         closeBtn.setPadding(0, 0, 0, 0);
         GradientDrawable closeBackground = new GradientDrawable();
-        closeBackground.setCornerRadius(dp(24));
+        closeBackground.setCornerRadius(dp(14));
         closeBackground.setColor(stateColors(COLOR_DISABLED_BG, 0x00000000));
         closeBtn.setBackground(closeBackground);
         closeBtn.setOnClickListener(v -> dismiss());
-        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(28), dp(26)));
 
         translationCaption = plainText();
         translationCaption.setTextSize(11);
@@ -255,6 +264,18 @@ final class ReceiveCard {
     }
 
     /**
+     * Updates the two dropdown labels in the card header.
+     */
+    public void setLanguages(String sourceLabel, String targetLabel) {
+        String from = sourceLabel == null ? "" : sourceLabel;
+        String to = targetLabel == null ? "" : targetLabel;
+        sourceBtn.setText(ui("元:", "Src:") + from + " ▾");
+        targetBtn.setText(ui("先:", "Tgt:") + to + " ▾");
+        sourceBtn.setContentDescription(ui("翻訳元の言語を変更", "Change source language") + ": " + from);
+        targetBtn.setContentDescription(ui("翻訳先の言語を変更", "Change target language") + ": " + to);
+    }
+
+    /**
      * Updates the card content. Nothing is written to preferences or disk; the
      * caller's strings live only in the view hierarchy for the life of this
      * popup.
@@ -280,6 +301,28 @@ final class ReceiveCard {
         } catch (Throwable t) {
             Log.w(TAG, "render failed", t);
         }
+    }
+
+    private TextView dropdownButton(String description, View.OnClickListener listener) {
+        TextView b = new TextView(ime);
+        b.setTextSize(12);
+        b.setTextColor(COLOR_ACCENT);
+        b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setSaveEnabled(false);
+        b.setFocusable(false);
+        b.setFocusableInTouchMode(false);
+        b.setClickable(true);
+        b.setPadding(dp(8), 0, dp(4), 0);
+        b.setContentDescription(description);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1), COLOR_ACCENT_DARK);
+        bg.setColor(COLOR_BAR);
+        b.setBackground(bg);
+        if (listener != null) b.setOnClickListener(listener);
+        return b;
     }
 
     /** Explicitly closes the card. The close callback runs once, if it was showing. */

@@ -226,28 +226,11 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void refreshLanguageButtons() {
-        String from = receiveCard != null ? receivedFrom : LanguageSettings.source(ime);
-        String to = receiveCard != null ? receivedTo : LanguageSettings.target(ime);
-        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(from, jaUi()) + "▾");
-        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(to, jaUi()) + "▾");
+        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(LanguageSettings.source(ime), jaUi()) + "▾");
+        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(LanguageSettings.target(ime), jaUi()) + "▾");
     }
 
     private void showLanguageMenu(final boolean sourceSelector, View anchor) {
-        if (receiveCard != null) {
-            if (!sameReceiveEditor()) {
-                receiveCard.dismiss();
-                return;
-            }
-            showLanguagePicker(sourceSelector, anchor,
-                sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
-                sourceSelector ? receivedFrom : receivedTo, code -> {
-                    if (receiveCard == null || !sameReceiveEditor()) return;
-                    if (sourceSelector) receivedFrom = code; else receivedTo = code;
-                    refreshLanguageButtons();
-                    if (!receivedText.isEmpty()) requestReceived();
-                });
-            return;
-        }
         showLanguagePicker(sourceSelector, anchor,
             sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
             sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime), code -> {
@@ -259,6 +242,30 @@ public final class TranslateBar implements ServiceConnection {
                     resumeDraft();
                 }
             });
+    }
+
+    private void showReceiveLanguageMenu(final boolean sourceSelector, View anchor) {
+        if (receiveCard != null) {
+            if (!sameReceiveEditor()) {
+                receiveCard.dismiss();
+                return;
+            }
+            showLanguagePicker(sourceSelector, anchor,
+                sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
+                sourceSelector ? receivedFrom : receivedTo, code -> {
+                    if (receiveCard == null || !sameReceiveEditor()) return;
+                    if (sourceSelector) receivedFrom = code; else receivedTo = code;
+                    refreshReceiveButtons();
+                    if (!receivedText.isEmpty()) requestReceived();
+                });
+        }
+    }
+
+    private void refreshReceiveButtons() {
+        if (receiveCard != null) {
+            receiveCard.setLanguages(Languages.displayLabel(receivedFrom, jaUi()),
+                Languages.displayLabel(receivedTo, jaUi()));
+        }
     }
 
     private void showLanguagePicker(final boolean sourceSelector, View anchor, String[] codes,
@@ -555,6 +562,7 @@ public final class TranslateBar implements ServiceConnection {
         receivedIn = null;
         receivedText = "";
         refreshLanguageButtons();
+        refreshReceiveButtons();
         main.removeCallbacks(checkConversation);
         resetDraft();
         cancelTranslation(null);
@@ -649,7 +657,9 @@ public final class TranslateBar implements ServiceConnection {
         if (editor == null) return;
         dismissLanguagePicker();
         try {
-            ReceiveCard card = new ReceiveCard(ime, row, this::closeReceive);
+            ReceiveCard card = new ReceiveCard(ime, row,
+                v -> showReceiveLanguageMenu(true, v), v -> showReceiveLanguageMenu(false, v),
+                this::closeReceive);
             if (!card.show()) {
                 preview.setText(ui("受信翻訳を表示する空きがありません", "Not enough room for received translation"));
                 return;
