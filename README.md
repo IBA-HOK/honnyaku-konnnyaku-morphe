@@ -95,6 +95,17 @@ taskset -c 0,1 python3 tests/benchmark-native.py build/native/optimized.so build
 
 The first pass warms both contexts. Subsequent passes alternate order and check token equality, cancellation and reuse. Host timings do not predict Android latency. / 最初の一巡は測定から除き、以降は実行順を交互に変えます。出力トークンの一致と中断後の動作も確認します。PC 上の結果は Android 実機での測定値ではありません。
 
+The ARM64 library uses I8MM for paired Q4_0 projections when `HWCAP2_I8MM` is available. Otherwise it uses the existing SDOT or NEON kernel; odd tails in each worker slice also keep that fallback. The model format is unchanged. / ARM64版は I8MM 対応時に Q4_0 の出力行を2行ずつ処理します。非対応CPUや各スレッドで余った1行は従来の SDOT／NEON を使います。
+
+```sh
+bash companion/fetch-engine.sh test-arm64
+qemu-aarch64 -cpu max build/native/i8mm-kernel-test I8MM
+qemu-aarch64 -cpu cortex-a76 build/native/i8mm-kernel-test SDOT
+qemu-aarch64 -cpu cortex-a53 build/native/i8mm-kernel-test NEON
+```
+
+This synthetic test checks bit equality across the kernels, including odd worker slices. QEMU verifies dispatch and correctness, not performance. / このテストは各カーネルの演算結果・端数処理の一致を確認します。QEMU では性能を評価しません。
+
 After enabling both keyboards on a USB debugging device, run `./tests/device.sh` to verify separate UIDs and IME registrations without changing device settings. / USB デバッグ端末で両キーボードを有効にした後、`./tests/device.sh` で UID が異なることと入力方法の登録を確認できます。端末設定は変更しません。
 
-Run **Actions → Android release → Run workflow** on private `main` with a new `vMAJOR.MINOR.PATCH` tag. The separate signing job uses `GBOARD_KEYSTORE_B64` and `GBOARD_KEYSTORE_PASSWORD` (PKCS#12, alias `release`). Keep the same key for updates and back it up securely. / 非公開リポジトリの `main` で未使用のタグを指定して実行します。署名ジョブは上記2件の Secrets のみを使用します。更新用の鍵はリポジトリに含めず、安全にバックアップしてください。
+Run **Actions → Android release → Run workflow** on `main`. In public repositories this builds and uploads unsigned artifacts without signing or publishing a release. On private repositories, supply a new `vMAJOR.MINOR.PATCH` tag only if you want a signed release. The separate signing job uses `GBOARD_KEYSTORE_B64` and `GBOARD_KEYSTORE_PASSWORD` (PKCS#12, alias `release`). Keep the same key for updates and back it up securely. / 公開リポジトリでも `main` から未署名のAPKとパッチをビルドできます。署名・リリース公開は、非公開リポジトリでタグを指定した場合にのみ行います。
