@@ -319,27 +319,52 @@ public final class TranslateBar implements ServiceConnection {
             decor.getLocationInWindow(dWin);
             Rect frame = new Rect();
             decor.getWindowVisibleDisplayFrame(frame);
-            int screenBottom = frame.bottom > rScreen[1] ? frame.bottom
-                : Math.max(rScreen[1], ime.getResources().getDisplayMetrics().heightPixels - dp(40));
-            int rowBottom = rScreen[1] + row.getHeight();
-            int above = rScreen[1] - Math.max(0, frame.top) - dp(8);
-            int below = screenBottom - rowBottom - dp(8);
-            // With a receive card above the bar, open over the keyboard so the card stays readable.
-            boolean openBelow = receiveCard != null ? below >= rowH * 2 : (above < dp(140) && below > above);
-            int listH = receiveCard != null && !openBelow
-                ? Math.min(dp(140), above) : Math.min(dp(280), openBelow ? below : above);
-            if (listH < rowH) return;
-            int yWin = (openBelow ? rowBottom : rScreen[1] - listH) - dScreen[1] + dWin[1];
-            int width = Math.min(dp(210), decor.getWidth());
+            int screenW = frame.width() > 0 ? frame.width()
+                : ime.getResources().getDisplayMetrics().widthPixels;
+            int screenH = Math.max(frame.bottom > 0 ? frame.bottom : 0,
+                ime.getResources().getDisplayMetrics().heightPixels);
+            int frameTop = Math.max(0, frame.top);
+            int width = Math.min(dp(200), screenW);
             if (width <= 0) return;
-            int xWin = Math.max(0, Math.min(aScreen[0] - dScreen[0], decor.getWidth() - width)) + dWin[0];
+
+            boolean barButton = anchor == srcBtn || anchor == tgtBtn;
+            int listH, yScreen, xScreen;
+            if (!barButton) {
+                // Card header dropdown: open directly below that button, bounded by the bar top.
+                int anchorBottom = aScreen[1] + anchor.getHeight();
+                int spaceBelowBtn = rScreen[1] - dp(4) - anchorBottom;
+                if (spaceBelowBtn >= rowH * 2) {
+                    listH = Math.min(dp(240), spaceBelowBtn);
+                    yScreen = anchorBottom;
+                } else {
+                    listH = Math.min(dp(200), aScreen[1] - frameTop - dp(4));
+                    yScreen = aScreen[1] - listH;
+                }
+                xScreen = sourceSelector ? aScreen[0] : aScreen[0] + anchor.getWidth() - width;
+            } else {
+                int rowBottom = rScreen[1] + row.getHeight();
+                int above = rScreen[1] - frameTop - dp(8);
+                int below = screenH - rowBottom - dp(8);
+                boolean openBelow = receiveCard != null ? below >= rowH * 2 : (above < dp(140) && below > above);
+                listH = receiveCard != null && !openBelow
+                    ? Math.min(dp(140), above) : Math.min(dp(280), openBelow ? below : above);
+                yScreen = openBelow ? rowBottom : rScreen[1] - listH;
+                xScreen = aScreen[0];
+            }
+            if (listH < rowH) return;
+            xScreen = Math.max(frame.left, Math.min(xScreen, frame.left + screenW - width));
+            int yWin = yScreen - dScreen[1] + dWin[1];
+            int xWin = xScreen - dScreen[0] + dWin[0];
 
             final PopupWindow menu = new PopupWindow(list, width, listH, false);
             menu.setFocusable(false);
             menu.setTouchable(true);
             menu.setOutsideTouchable(true);
             menu.setClippingEnabled(false);
-            menu.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
+            android.graphics.drawable.GradientDrawable menuBg = new android.graphics.drawable.GradientDrawable();
+            menuBg.setColor(COLOR_BAR);
+            menuBg.setStroke(dp(1), COLOR_MUTED);
+            menu.setBackgroundDrawable(menuBg);
             menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
             langPopup = menu;
             menu.setOnDismissListener(() -> {
@@ -612,6 +637,7 @@ public final class TranslateBar implements ServiceConnection {
         receiveBtn.setContentDescription(receiving ? ui("受信を閉じる", "Close received translation")
             : ui("受信を翻訳", "Translate received text"));
         refreshLanguageButtons();
+        refreshReceiveButtons();
     }
 
     private void resetDraft() {

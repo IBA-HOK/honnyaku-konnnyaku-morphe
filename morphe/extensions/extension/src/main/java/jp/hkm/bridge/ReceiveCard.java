@@ -104,6 +104,7 @@ final class ReceiveCard {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         sourceBtn = dropdownButton(ui("翻訳元の言語を変更", "Change source language"), pickSource);
+        sourceBtn.setText(ui("元: ▾", "Src: ▾"));
         header.addView(sourceBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
 
         TextView arrow = new TextView(ime);
@@ -117,6 +118,7 @@ final class ReceiveCard {
         header.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(26)));
 
         targetBtn = dropdownButton(ui("翻訳先の言語を変更", "Change target language"), pickTarget);
+        targetBtn.setText(ui("先: ▾", "Tgt: ▾"));
         header.addView(targetBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
 
         TextView gap = new TextView(ime);
