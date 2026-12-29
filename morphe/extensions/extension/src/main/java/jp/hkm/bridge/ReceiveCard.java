@@ -48,6 +48,7 @@ final class ReceiveCard {
     private final View anchor;
     private final View.OnClickListener pickSource, pickTarget;
     private final Runnable closed;
+    private Runnable geometryListener;
 
     private final PopupWindow popup;
     private final LinearLayout root;
@@ -248,6 +249,7 @@ final class ReceiveCard {
             layoutHeight = height;
             visible = true;
             watch(decor);
+            notifyGeometryChanged();
             return true;
         } catch (Throwable t) {
             // A failed show must not report a dismiss. Invalidate any listener
@@ -341,10 +343,21 @@ final class ReceiveCard {
             Log.w(TAG, "dismiss failed", t);
         }
         if (notify) notifyClosed();
+        notifyGeometryChanged();
     }
 
     public boolean isShowing() {
         return visible && popup.isShowing();
+    }
+
+    /** Top edge of the card in the IME window's coordinate space. */
+    int topInWindow() {
+        return layoutBarTopWin - layoutHeight;
+    }
+
+    /** Listener invoked whenever the visible card bounds change or it closes. */
+    void setGeometryListener(Runnable listener) {
+        this.geometryListener = listener;
     }
 
     /** Follows the bar when insets, keyboard height or the anchor position change. */
@@ -410,6 +423,7 @@ final class ReceiveCard {
         layoutKnown = false;
         unwatch();
         if (notify) notifyClosed();
+        notifyGeometryChanged();
     }
 
     /**
@@ -436,9 +450,15 @@ final class ReceiveCard {
             popup.update(layoutX, layoutBarTopWin - cardHeight,
                 layoutWidth, cardHeight, true);
             layoutHeight = cardHeight;
+            notifyGeometryChanged();
         } catch (Throwable t) {
             Log.w(TAG, "resize failed", t);
         }
+    }
+
+    private void notifyGeometryChanged() {
+        if (geometryListener == null) return;
+        try { geometryListener.run(); } catch (Throwable ignored) { }
     }
 
     private void notifyClosed() {

@@ -66,7 +66,10 @@ public final class TranslateBar implements ServiceConnection {
     private ReceiveCard receiveCard;
     private InputConnection receivedIn;
     private String receivedText = "", receivedFrom = Languages.AUTO, receivedTo = "ja";
-    private boolean pickerIsSource;
+    private android.content.ClipboardManager receiveClipboard;
+    private final android.content.ClipboardManager.OnPrimaryClipChangedListener receiveClipListener =
+        this::onReceiveClipChanged;
+    private int pickerId;
     private int receiveRevision;
     private static final int ARG_DRAFT = 1, ARG_RECEIVE = 2;
 
@@ -231,7 +234,7 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void showLanguageMenu(final boolean sourceSelector, View anchor) {
-        showLanguagePicker(sourceSelector, anchor,
+        showLanguagePicker(sourceSelector, sourceSelector ? 1 : 2, anchor,
             sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
             sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime), code -> {
                 LanguageSettings.save(ime, sourceSelector ? code : LanguageSettings.source(ime),
@@ -250,7 +253,7 @@ public final class TranslateBar implements ServiceConnection {
                 receiveCard.dismiss();
                 return;
             }
-            showLanguagePicker(sourceSelector, anchor,
+            showLanguagePicker(sourceSelector, sourceSelector ? 3 : 4, anchor,
                 sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
                 sourceSelector ? receivedFrom : receivedTo, code -> {
                     if (receiveCard == null || !sameReceiveEditor()) return;
@@ -268,14 +271,14 @@ public final class TranslateBar implements ServiceConnection {
         }
     }
 
-    private void showLanguagePicker(final boolean sourceSelector, View anchor, String[] codes,
+    private void showLanguagePicker(final boolean sourceSelector, final int tag, View anchor, String[] codes,
                                     String current, Consumer<String> onSelected) {
         try {
             if (langPopup != null && langPopup.isShowing()) {
                 dismissLanguagePicker();
-                if (sourceSelector == pickerIsSource) return; // second tap on same button closes
+                if (tag == pickerId) return; // second tap on the same dropdown closes it
             }
-            pickerIsSource = sourceSelector;
+            pickerId = tag;
             ListView list = new ListView(ime);
             list.setDividerHeight(1);
             list.setBackgroundColor(COLOR_BAR);
@@ -359,7 +362,10 @@ public final class TranslateBar implements ServiceConnection {
             final PopupWindow menu = new PopupWindow(list, width, listH, false);
             menu.setFocusable(false);
             menu.setTouchable(true);
-            menu.setOutsideTouchable(true);
+            // Outside taps must not pre-dismiss a non-focusable popup, which would race
+            // with the dropdown button's own click and immediately reopen the menu.
+            menu.setOutsideTouchable(false);
+            if (Build.VERSION.SDK_INT >= 29) menu.setTouchModal(false);
             menu.setClippingEnabled(false);
             android.graphics.drawable.GradientDrawable menuBg = new android.graphics.drawable.GradientDrawable();
             menuBg.setColor(COLOR_BAR);
@@ -477,11 +483,26 @@ public final class TranslateBar implements ServiceConnection {
         targetPopupY = top;
         // Keep content, visible and touchable insets consistent so browsers (Chrome)
         // don't compute an extra blank band between layout and touchable insets.
-        insets.contentTopInsets = top;
-        insets.visibleTopInsets = insets.visibleTopInsets > 0 ? Math.min(insets.visibleTopInsets, top) : top;
+        int reportTop = top;
+        ReceiveCard card = receiveCard;
+        if (card != null && card.isShowing()) {
+            // Report the receive card's top edge as IME content top so the app above
+            // lifts its input area above the card as well as above the 48dp bar.
+            reportTop = Math.min(reportTop, Math.max(dp(40), card.topInWindow()));
+        }
+        insets.contentTopInsets = reportTop;
+        insets.visibleTopInsets = insets.visibleTopInsets > 0 ? Math.min(insets.visibleTopInsets, reportTop) : reportTop;
         insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-        insets.touchableRegion.union(new android.graphics.Rect(0, top, decor.getWidth(), kbTop));
+        insets.touchableRegion.union(new android.graphics.Rect(0, reportTop, decor.getWidth(), kbTop));
         schedulePopupSync();
+    }
+
+    /** Triggers a public layout pass so onComputeInsets reports updated card insets. */
+    private void requestInsetsRefresh() {
+        try {
+            View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
+            if (decor != null && decor.getWindowToken() != null) decor.requestLayout();
+        } catch (Throwable ignored) { }
     }
 
     private void schedulePopupSync() {
@@ -582,6 +603,7 @@ public final class TranslateBar implements ServiceConnection {
     private void stop() {
         enabled = false;
         if (receiveCard != null) receiveCard.dismiss(); // closeReceive() resets receive state
+        unregisterReceiveClipboard();
         dismissLanguagePicker();
         receiveRevision++;
         receivedIn = null;
@@ -691,6 +713,7 @@ public final class TranslateBar implements ServiceConnection {
                 return;
             }
             receiveCard = card;
+            card.setGeometryListener(this::requestInsetsRefresh);
             receivedIn = editor;
             LocaleList locales = ime.getResources().getConfiguration().getLocales();
             String[] pair = Languages.receivePair(LanguageSettings.source(ime), LanguageSettings.target(ime),
@@ -698,32 +721,78 @@ public final class TranslateBar implements ServiceConnection {
             receivedFrom = pair[0];
             receivedTo = pair[1];
             refreshConversationControls();
+            requestInsetsRefresh();
             if (enabled && draftActive() && !main.hasCallbacks(pollRunnable)) main.post(pollRunnable);
             main.postDelayed(checkConversation, 400);
-            // Read only on this explicit tap. Never coerce content URIs, watch updates, or write the clipboard.
-            CharSequence copied = null;
-            try {
-                android.content.ClipboardManager clipboard = ime.getSystemService(android.content.ClipboardManager.class);
-                ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
-                if (clip != null && clip.getItemCount() > 0) copied = clip.getItemAt(0).getText();
-            } catch (RuntimeException ignored) { }
-            if (copied == null || copied.length() == 0) {
-                renderReceive(ui("メッセージをコピーしてから開いてください", "Copy a message before opening this card"), false);
-            } else if (copied.length() > TranslationService.RECEIVE_LIMIT) {
-                renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
-            } else if (copied.toString().trim().isEmpty()) {
-                renderReceive(ui("翻訳できるテキストがありません", "No text to translate"), false);
-            } else {
-                receivedText = copied.toString();
-                requestReceived();
-            }
+            // Watch clipboard only while this receive card is open. Never write it or coerce URIs.
+            registerReceiveClipboard();
+            applyClipboardToReceive(false);
         } catch (Throwable t) {
             if (receiveCard != null) receiveCard.dismiss();
         }
     }
 
+    private void registerReceiveClipboard() {
+        unregisterReceiveClipboard();
+        try {
+            receiveClipboard = ime.getSystemService(android.content.ClipboardManager.class);
+            if (receiveClipboard != null) {
+                receiveClipboard.addPrimaryClipChangedListener(receiveClipListener);
+            }
+        } catch (RuntimeException ignored) {
+            receiveClipboard = null;
+        }
+    }
+
+    private void unregisterReceiveClipboard() {
+        if (receiveClipboard != null) {
+            try { receiveClipboard.removePrimaryClipChangedListener(receiveClipListener); }
+            catch (RuntimeException ignored) { }
+            receiveClipboard = null;
+        }
+    }
+
+    private void onReceiveClipChanged() {
+        if (receiveCard == null) return;
+        applyClipboardToReceive(true);
+    }
+
+    private void applyClipboardToReceive(boolean fromListener) {
+        if (receiveCard == null || !isUserUnlocked(ime)) return;
+        if (!sameReceiveEditor()) {
+            receiveCard.dismiss();
+            return;
+        }
+        CharSequence copied = null;
+        try {
+            android.content.ClipboardManager clipboard = receiveClipboard != null ? receiveClipboard
+                : ime.getSystemService(android.content.ClipboardManager.class);
+            ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0) copied = clip.getItemAt(0).getText();
+        } catch (RuntimeException ignored) { }
+        String text = copied == null ? "" : copied.toString();
+        if (fromListener && text.equals(receivedText)) return;
+        receivedText = text;
+        if (text.isEmpty()) {
+            receiveRevision++;
+            cancelTranslation(TranslationService.MODE_RECEIVE);
+            renderReceive(ui("メッセージをコピーしてから開いてください", "Copy a message before opening this card"), false);
+        } else if (text.length() > TranslationService.RECEIVE_LIMIT) {
+            receiveRevision++;
+            cancelTranslation(TranslationService.MODE_RECEIVE);
+            renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
+        } else if (text.trim().isEmpty()) {
+            receiveRevision++;
+            cancelTranslation(TranslationService.MODE_RECEIVE);
+            renderReceive(ui("翻訳できるテキストがありません", "No text to translate"), false);
+        } else {
+            requestReceived();
+        }
+    }
+
     private void requestReceived() {
-        if (receiveCard == null || receivedText.isEmpty()) return;
+        if (receiveCard == null || receivedText.trim().isEmpty()
+                || receivedText.length() > TranslationService.RECEIVE_LIMIT) return;
         if (!sameReceiveEditor()) {
             receiveCard.dismiss();
             return;
@@ -765,6 +834,7 @@ public final class TranslateBar implements ServiceConnection {
     private void closeReceive() {
         if (receiveCard == null) return;
         receiveCard = null;
+        unregisterReceiveClipboard();
         receiveRevision++;
         dismissLanguagePicker();
         receivedIn = null;
@@ -772,6 +842,7 @@ public final class TranslateBar implements ServiceConnection {
         main.removeCallbacks(checkConversation);
         cancelTranslation(TranslationService.MODE_RECEIVE);
         refreshConversationControls();
+        requestInsetsRefresh();
         if (draftActive()) {
             main.removeCallbacks(pollRunnable);
             main.post(pollRunnable);
