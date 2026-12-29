@@ -3,10 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Optional release tag (vMAJOR.MINOR.PATCH); required to sign and publish
+        description: Optional release tag (vMAJOR.MINOR.PATCH); publishes a signed release when set
         required: false
         default: ''
         type: string
+      sign:
+        description: Sign the APK and upload it as an artifact without publishing a release
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -49,10 +54,7 @@ jobs:
 
   release:
     needs: build
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event.repository.private &&
-      inputs.tag != ''
+    if: github.ref == 'refs/heads/main' && (inputs.sign || inputs.tag != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -91,14 +93,23 @@ jobs:
           "$bt/zipalign" -c -P 16 4 dist/hkm-keyboard.apk
           cp unsigned/translate-bar.mpp dist/
           (cd dist && sha256sum *.apk *.mpp > SHA256SUMS)
-      - name: Publish private repository release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-${{ github.run_attempt }}
+          path: |
+            dist/hkm-keyboard.apk
+            dist/translate-bar.mpp
+            dist/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish release
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          [[ $(gh repo view "$GH_REPO" --json visibility --jq .visibility) == PRIVATE ]]
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Honnyaku Konnyaku $TAG · ARM64" \
             --notes 'Built with PLaMo. Install only hkm-keyboard.apk. HKM Keyboard has its own app ID (jp.hkm.gboard) and includes translation settings. Keep official Gboard installed. Download the model in HKM Keyboard, then enable it as an input method. Unofficial ARM64 build, not tested on hardware.
 
