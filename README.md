@@ -16,6 +16,12 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 6. In a notes app turn on the switch under the **Translate** label on the bar above the keyboard to enable translation. Type `こんにちは` or `bonjour` and pause. The upper line shows the original and the lower line shows the translation. The first request loads the model. When the translation appears on the bar, tap it to replace the line before the cursor. Translation mode stays on after tapping and when switching fields (turn the switch off manually to stop it). Some editors support preview only.
    Tap **×** on the bar to hide it for the current field. It does not appear in fullscreen extract mode, landscape fields with too little space above the keyboard, or password/numeric fields.
 
+### Translate a received message
+
+1. Copy the message in your chat app, open the reply editor, then tap **Translate received** on the HKM bar. The scrollable card shows the translation first, then the original. HKM translates into the device language if supported, or English otherwise. Use the language selector to correct the source if needed.
+2. Tap **Reply in …** (or **Choose reply language** if the source is **Auto**). Type your reply in your own language. Tap **Review reply** to read the full translation, then **Apply translation** to put it in the input field. Send it yourself in the chat app, or tap **Exit reply** to return to normal translation mode.
+3. Received text can be up to 480 UTF-16 units; copy a shorter excerpt if necessary. The reply uses the current line before the cursor, up to 96 UTF-16 units, as in ordinary translation mode.
+
 **Updating from v0.3.0–v0.3.2:** Those builds either drew inside Gboard's `inputArea` (top-of-screen untouchable bar) or crashed at startup. Root causes found via emulator testing: Gboard's `Application.onCreate` rejects non-Google signing certificates (`APK is signed by unrecognized certificates`), and `onComputeInsets` bytecode hooks were fragile. v0.3.3 disables Gboard's self-signature check during patching, never patches `onComputeInsets` in bytecode, and shows a `PopupWindow` positioned by querying Gboard's public `ime.onComputeInsets()`. Install the new APK over earlier HKM Keyboard releases (`adb install -r hkm-keyboard.apk`); your model and language settings are kept.
 
 **Coming from v0.2.0?** This is a new app, not an in-place update. Download the model again and set your languages in HKM Keyboard. After testing, you can remove the old translator app. Do not uninstall official Gboard. If you previously replaced it with the old modified build, that build still occupies the official package name; HKM Keyboard does not restore or modify it.
@@ -23,6 +29,7 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 ### Privacy and limits
 
 - Translation is off by default. When enabled it reads the current line before the cursor, including existing text, up to 96 UTF-16 units. Longer lines, selections, passwords, numeric and no-learning (e.g. incognito) fields are skipped. URL/search bars in Chrome are included (except Incognito). Apps can mislabel fields; avoid sensitive input.
+- Received-text translation reads the clipboard only when you tap the bar; it does not watch or write the clipboard in the background. The copied text is used in memory only for the current field, up to 480 UTF-16 units. Longer messages are refused with a request to copy a shorter excerpt instead of being silently truncated. The feature makes no network requests, does not save settings and adds no Android Share action.
 - Translation runs locally. The extension does not store typing history or change the underlying keyboard's own network settings. The model installer uses the [microPLaMo releases API](https://github.com/IBA-HOK/microPLaMo/releases), preferring stable `.p3q` assets with a matching SHA-256 sidecar, falling back to prereleases. Android DownloadManager downloads the model (currently ~480 MiB); a background job verifies it before installation. Mobile data is allowed; Wi-Fi is recommended.
 - Experimental: APK structure and signatures are checked, not installation or runtime on a physical device. Google-dependent features, floating and split layouts may not work. Gboard's own startup signature check is disabled so the re-signed keyboard can run; Google Play Services may refuse some Google-account cloud features for the unofficial signature.
 
@@ -40,6 +47,12 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 6. メモアプリなどでキーボード上のバーにある **翻訳／Translate** の文字の下にあるトグルスイッチをONにして翻訳を有効にし、`こんにちは` や `bonjour` と入力して少し待ちます。上段が原文、下段が訳です。初回はモデルの読み込みに時間がかかります。バーに訳が表示されたら、訳をタップするとカーソル直前の行を置き換えます。反映後も翻訳モードはONのままで、入力欄を移動しても自動でOFFにはなりません（OFFにするにはスイッチを手で切ります）。置換できない入力欄ではプレビューのみです。
    バーの **×** でその入力欄での表示を閉じられます。全画面抽出モード、キーボード上に十分な空間がない横画面、パスワード・数値欄では表示されません。
 
+### 受信したメッセージを翻訳する
+
+1. チャットアプリでメッセージをコピーし、返信欄を開いて HKM バーの **受信を翻訳** をタップします。スクロールできるカードに、訳文、原文の順で表示します。訳文は端末の言語（非対応の場合は英語）です。必要ならカードで原文の言語を指定できます。
+2. **○○語で返信**（原文が **自動検出** のままなら **返信言語を選ぶ**）を押し、自分の言葉で返事を書きます。**訳を確認** で全文を読み、**訳を入力欄に入れる** を押します。送信はチャットアプリで行います。**返信を終了** で通常モードに戻ります。
+3. 受信文は最大 480 UTF-16 単位です。長すぎる場合は一部分をコピーしてください。返信の翻訳は従来どおりカーソル直前の行、最大 96 UTF-16 単位です。
+
 **v0.3.0〜v0.3.2 からの更新：** これらの旧版には、画面最上部に出て押せない／キーボードが起動時にクラッシュする問題がありました。エミュレータで原因を特定したところ、主因は (1) Gboard 本体の `Application.onCreate` が非公式署名を検出して例外を投げること、(2) `onComputeInsets` へのバイトコード差し込みの不備でした。v0.3.3 ではパッチ段階で Gboard の自己署名チェックを無効化し、`onComputeInsets` のバイトコード改変は行わず、公開メソッド `ime.onComputeInsets()` で取得したキーボード上端の直上に `PopupWindow` を表示する方式に変更しました。同じ署名のまま上書きインストールでき、モデルと言語設定は引き継がれます（`adb install -r hkm-keyboard.apk`）。
 
 **v0.2.0 からの移行：** 旧版への上書きではなく、新規インストールです。保存領域が異なるため、HKM Keyboard でモデルを再取得し、言語を設定してください。動作確認後、旧補助アプリは削除できます。公式 Gboard は削除不要です。以前に旧パッチ版を公式版の代わりに入れた場合、旧パッチ版は公式版と同じパッケージ名のままです。新版の導入だけでは公式版に戻りません。
@@ -47,6 +60,7 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 ### プライバシーと制限
 
 - 翻訳は初期状態で OFF です。ON の間は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）を読み取ります。長すぎる行、選択中、パスワード、数値、学習禁止の欄（シークレットモードなど）は対象外です。ChromeのURL・検索窓も対象です（シークレットモードは除く）。入力先が種類を誤って通知する場合があるため、機密情報には使わないでください。
+- 受信文の翻訳はバーをタップしたときだけクリップボードを読み取り、バックグラウンドで監視・書き込みはしません。コピーした文字列は現在の入力欄のメモリ内だけで使い、最大 480 UTF-16 単位です。長いメッセージは静かに切り捨てず、短い抜粋をコピーするよう案内して受け付けません。この機能で新しい通信、設定の保存、Android の共有アクションは発生しません。
 - 翻訳は端末内で実行します。翻訳機能は入力履歴を保存せず、元のキーボードの通信設定は変更しません。[microPLaMo のリリース](https://github.com/IBA-HOK/microPLaMo/releases) から `.p3q` と対応する `.sha256` を探し、正式版がなければプレリリースを使います。Android DownloadManager で取得し、バックグラウンドで SHA-256 を照合してからインストールします。現在のモデルは約 480 MiB で、モバイル回線でも取得するため Wi-Fi を推奨します。
 - 実験版です。APK の構造と署名は検証していますが、実機でのインストール・動作は未検証です。Google 連携機能、フローティング・分割表示は動作しない可能性があります。非公式署名で起動できるよう Gboard 本体の自己署名チェックは無効化します。そのため署名を検証する Google 関連のクラウド機能は利用できない場合があります。
 

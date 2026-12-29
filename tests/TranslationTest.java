@@ -5,6 +5,7 @@ import jp.hkm.translator.UiText;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 public class TranslationTest {
@@ -21,6 +22,7 @@ public class TranslationTest {
         checkLanguageCatalog();
         checkDefaultsAndValidation();
         checkSelectionMapping();
+        checkReadingLanguage();
         System.out.println("Translation tests passed");
     }
 
@@ -128,6 +130,18 @@ public class TranslationTest {
         assert Languages.formForTarget("ja").equals("polite");
         assert Languages.formForTarget("en").isEmpty();
         assert Languages.formForTarget("ja-easy").isEmpty();
+    }
+
+    private static void checkReadingLanguage() {
+        assert Languages.forLocale(Locale.JAPAN).equals("ja");
+        assert Languages.forLocale(Locale.CANADA_FRENCH).equals("fr");
+        assert Languages.forLocale(Locale.forLanguageTag("zh-Hant")).equals("zh-hant");
+        assert Languages.forLocale(Locale.forLanguageTag("zh-TW")).equals("zh-hant");
+        assert Languages.forLocale(Locale.forLanguageTag("zh-Hans-HK")).equals("zh-hans");
+        assert Languages.forLocale(Locale.forLanguageTag("zh-CN")).equals("zh-hans");
+        assert Languages.forLocale(Locale.forLanguageTag("fil-PH")).equals("tl");
+        assert Languages.forLocale(Locale.forLanguageTag("pt-BR")).equals("en");
+        assert Languages.forLocale(null).equals("en");
     }
 
     private static void checkSelectionMapping() {

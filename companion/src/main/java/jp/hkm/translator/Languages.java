@@ -206,6 +206,23 @@ public final class Languages {
         return isLanguage(code) ? code : DEFAULT_TARGET;
     }
 
+    /** Maps the device's primary locale to the initial language for reading and writing. */
+    public static String forLocale(java.util.Locale locale) {
+        if (locale == null) return DEFAULT_TARGET;
+        String language = locale.getLanguage();
+        if ("zh".equals(language)) {
+            String script = locale.getScript();
+            String country = locale.getCountry();
+            boolean traditional = "Hant".equals(script) || (script.isEmpty()
+                && ("TW".equals(country) || "HK".equals(country) || "MO".equals(country)));
+            return traditional ? "zh-hant" : "zh-hans";
+        }
+        if ("fil".equals(language)) return "tl";
+        if ("in".equals(language)) return "id";
+        if ("iw".equals(language)) return "he";
+        return normalizeTarget(language);
+    }
+
     /**
      * Converts a source selection into the value passed to JNI. Upstream
      * microPLaMo treats an empty source string as auto-detect.
