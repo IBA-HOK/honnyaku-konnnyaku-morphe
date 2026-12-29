@@ -21,14 +21,9 @@ import jp.hkm.translator.LanguageSettings;
 /**
  * Non-focusable card displayed directly above the HKM IME bar.
  *
- * <p>Two modes share the same window geometry, scrollable body and dismiss
- * lifecycle:
- * <ul>
- *     <li>Receive mode shows the translation above the original, exposes a
- *     source-language selector and a reply action.</li>
- *     <li>Draft-preview mode shows a translated draft above the original draft
- *     and exposes an explicit apply action.</li>
- * </ul>
+ * <p>The card only displays a received message: the translated text (or a
+ * status message) above the full original. Language selectors stay on the main
+ * bar outside the card, and that bar is also responsible for sending replies.
  *
  * <p>The card is a non-focusable {@link PopupWindow}, so the editor keeps focus
  * and its input connection. The original and translation are plain
@@ -43,44 +38,30 @@ final class ReceiveCard {
     private static final int COLOR_TEXT = 0xffffffff;
     private static final int COLOR_MUTED = 0xffb9c9df;
     private static final int COLOR_ACCENT = 0xff85ebdb;
-    private static final int COLOR_ACCENT_DARK = 0xff2f7d78;
     private static final int COLOR_DISABLED_BG = 0xff596273;
 
-    private static final int MIN_CARD_HEIGHT_DP = 150;
-    private static final int DEFAULT_CARD_HEIGHT_DP = 250;
+    private static final int MIN_CARD_HEIGHT_DP = 96;
     private static final int MAX_CARD_HEIGHT_DP = 300;
     private static final int TOP_GAP_DP = 8;
 
     private final InputMethodService ime;
     private final View anchor;
-    private final Runnable pickSource;
-    private final View.OnClickListener action;
     private final Runnable closed;
-    private final boolean draftPreview;
 
     private final PopupWindow popup;
     private final LinearLayout root;
     private final LinearLayout header;
-    private final LinearLayout body;
-    private final LinearLayout footer;
-    private final ScrollView scroll;
-    /** Source-language button; null in draft-preview mode. */
-    private final TextView sourceBtn;
-    /** Title; only present in draft-preview mode. */
     private final TextView titleView;
-    /** Language pair hint under the title; only present in draft-preview mode. */
-    private final TextView pairView;
+    private final LinearLayout body;
+    private final ScrollView scroll;
     private final TextView closeBtn;
     private final TextView translationCaption;
     private final TextView translationView;
     private final TextView originalCaption;
     private final TextView originalView;
-    private final TextView replyBtn;
 
     private boolean visible;
     private boolean closeNotified;
-    private boolean replyReady;
-    private boolean hasRendered;
     private int generation;
     private boolean layoutKnown;
     private int layoutX;
@@ -101,26 +82,10 @@ final class ReceiveCard {
             }
         };
 
-    /** Receive mode: source picker plus a reply action that receives its clicked view. */
-    ReceiveCard(InputMethodService ime, View anchor, Runnable pickSource,
-                View.OnClickListener reply, Runnable closed) {
-        this(ime, anchor, pickSource, reply, closed, false);
-    }
-
-    /** Draft-preview mode: no source picker, applies the translated draft explicitly. */
-    ReceiveCard(InputMethodService ime, View anchor, View.OnClickListener apply,
-                Runnable closed) {
-        this(ime, anchor, null, apply, closed, true);
-    }
-
-    private ReceiveCard(InputMethodService ime, View anchor, Runnable pickSource,
-                        View.OnClickListener action, Runnable closed, boolean draftPreview) {
+    ReceiveCard(InputMethodService ime, View anchor, Runnable closed) {
         this.ime = ime;
         this.anchor = anchor;
-        this.pickSource = pickSource;
-        this.action = action;
         this.closed = closed;
-        this.draftPreview = draftPreview;
 
         root = new LinearLayout(ime);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -134,57 +99,20 @@ final class ReceiveCard {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
-        if (draftPreview) {
-            LinearLayout titles = new LinearLayout(ime);
-            titles.setOrientation(LinearLayout.VERTICAL);
-            titles.setGravity(Gravity.CENTER_VERTICAL);
-
-            titleView = new TextView(ime);
-            titleView.setText(ui("翻訳した返信", "Translated reply"));
-            titleView.setTextSize(14);
-            titleView.setTextColor(COLOR_TEXT);
-            titleView.setSingleLine(true);
-            titleView.setEllipsize(TextUtils.TruncateAt.END);
-            titleView.setSaveEnabled(false);
-            titleView.setFocusable(false);
-            titleView.setClickable(false);
-            titleView.setLongClickable(false);
-
-            pairView = caption();
-            pairView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            pairView.setVisibility(View.GONE);
-
-            titles.addView(titleView, matchWrap());
-            titles.addView(pairView, matchWrap());
-            header.addView(titles,
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            sourceBtn = null;
-        } else {
-            titleView = null;
-            pairView = null;
-            sourceBtn = new TextView(ime);
-            sourceBtn.setTextSize(13);
-            sourceBtn.setTextColor(stateColors(COLOR_TEXT, COLOR_ACCENT));
-            sourceBtn.setSingleLine(true);
-            sourceBtn.setEllipsize(TextUtils.TruncateAt.END);
-            sourceBtn.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            sourceBtn.setMinHeight(dp(48));
-            sourceBtn.setPadding(dp(10), 0, dp(10), 0);
-            sourceBtn.setSaveEnabled(false);
-            sourceBtn.setFocusable(false);
-            sourceBtn.setFocusableInTouchMode(false);
-            sourceBtn.setClickable(true);
-            GradientDrawable sourceBackground = new GradientDrawable();
-            sourceBackground.setCornerRadius(dp(8));
-            sourceBackground.setStroke(dp(1), COLOR_ACCENT);
-            sourceBackground.setColor(stateColors(COLOR_ACCENT_DARK, COLOR_BAR));
-            sourceBtn.setBackground(sourceBackground);
-            sourceBtn.setOnClickListener(v -> {
-                if (pickSource != null) pickSource.run();
-            });
-            header.addView(sourceBtn,
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
+        titleView = new TextView(ime);
+        titleView.setText(ui("受信メッセージ", "Received message"));
+        titleView.setTextSize(12);
+        titleView.setTextColor(COLOR_MUTED);
+        titleView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setSaveEnabled(false);
+        titleView.setFocusable(false);
+        titleView.setFocusableInTouchMode(false);
+        titleView.setClickable(false);
+        titleView.setLongClickable(false);
+        header.addView(titleView,
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         closeBtn = new TextView(ime);
         closeBtn.setText("×");
@@ -206,22 +134,39 @@ final class ReceiveCard {
         closeBtn.setOnClickListener(v -> dismiss());
         header.addView(closeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
-        translationCaption = caption();
+        translationCaption = plainText();
+        translationCaption.setTextSize(11);
+        translationCaption.setTextColor(COLOR_MUTED);
+        translationCaption.setGravity(Gravity.START);
+        translationCaption.setSingleLine(true);
+        translationCaption.setEllipsize(TextUtils.TruncateAt.END);
+        // Visual captions only; the text views below carry the accessible label.
+        translationCaption.setImportantForAccessibility(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         translationCaption.setText(ui("訳文", "Translation"));
+
         translationView = contentText();
         translationView.setTextSize(16);
         translationView.setTextColor(COLOR_ACCENT);
 
-        originalCaption = caption();
-        originalCaption.setText(originalCaptionText());
-        originalCaption.setPadding(0, dp(12), 0, 0);
+        originalCaption = plainText();
+        originalCaption.setTextSize(10);
+        originalCaption.setTextColor(COLOR_MUTED);
+        originalCaption.setGravity(Gravity.START);
+        originalCaption.setSingleLine(true);
+        originalCaption.setEllipsize(TextUtils.TruncateAt.END);
+        originalCaption.setImportantForAccessibility(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        originalCaption.setText(ui("原文", "Original"));
+        originalCaption.setPadding(0, dp(6), 0, 0);
+
         originalView = contentText();
-        originalView.setTextSize(15);
+        originalView.setTextSize(12);
         originalView.setTextColor(COLOR_MUTED);
 
         body = new LinearLayout(ime);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(2), dp(10), dp(2), dp(2));
+        body.setPadding(dp(2), dp(6), dp(2), dp(2));
         body.setSaveEnabled(false);
         body.addView(translationCaption, matchWrap());
         body.addView(translationView, matchWrap());
@@ -238,51 +183,10 @@ final class ReceiveCard {
         scroll.addView(body, new ScrollView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        footer = new LinearLayout(ime);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setPadding(0, dp(8), 0, 0);
-
-        replyBtn = new TextView(ime);
-        replyBtn.setTextSize(14);
-        replyBtn.setGravity(Gravity.CENTER);
-        replyBtn.setMinHeight(dp(48));
-        replyBtn.setPadding(dp(12), 0, dp(12), 0);
-        replyBtn.setSaveEnabled(false);
-        replyBtn.setFocusable(false);
-        replyBtn.setFocusableInTouchMode(false);
-        replyBtn.setClickable(true);
-        replyBtn.setTextColor(new ColorStateList(
-            new int[][] {
-                new int[] { -android.R.attr.state_enabled },
-                new int[] { android.R.attr.state_pressed },
-                new int[0]
-            },
-            new int[] { COLOR_MUTED, COLOR_TEXT, COLOR_BAR }));
-        GradientDrawable replyBackground = new GradientDrawable();
-        replyBackground.setCornerRadius(dp(8));
-        replyBackground.setColor(new ColorStateList(
-            new int[][] {
-                new int[] { -android.R.attr.state_enabled },
-                new int[] { android.R.attr.state_pressed },
-                new int[0]
-            },
-            new int[] { COLOR_DISABLED_BG, COLOR_ACCENT_DARK, COLOR_ACCENT }));
-        replyBtn.setBackground(replyBackground);
-        replyBtn.setEnabled(false);
-        replyBtn.setOnClickListener(v -> {
-            if (replyReady && action != null) action.onClick(v);
-        });
-        footer.addView(replyBtn,
-            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
         root.addView(header, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(footer, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         popup = new PopupWindow(root, ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT, false);
@@ -296,12 +200,6 @@ final class ReceiveCard {
         popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
         popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
 
-        if (sourceBtn != null) {
-            String fallback = ui("原文の言語", "Original language");
-            sourceBtn.setText(fallback + " ▾");
-            sourceBtn.setContentDescription(
-                ui("原文の言語を変更", "Change original language") + ": " + fallback);
-        }
     }
 
     /**
@@ -328,13 +226,15 @@ final class ReceiveCard {
             final View decor = window.getDecorView();
             if (!readAnchorGeometry(decor)) return false;
 
-            layoutHeight = contentHeight();
+            final int height = contentHeight();
             final int gen = ++generation;
             closeNotified = false;
             popup.setWidth(layoutWidth);
-            popup.setHeight(layoutHeight);
+            popup.setHeight(height);
             popup.setOnDismissListener(() -> handlePopupDismissed(gen));
-            popup.showAtLocation(decor, Gravity.TOP | Gravity.LEFT, layoutX, layoutBarTopWin - layoutHeight);
+            popup.showAtLocation(decor, Gravity.TOP | Gravity.LEFT,
+                layoutX, layoutBarTopWin - height);
+            layoutHeight = height;
             visible = true;
             watch(decor);
             return true;
@@ -351,6 +251,66 @@ final class ReceiveCard {
             } catch (Throwable ignored) { }
             Log.w(TAG, "show failed", t);
             return false;
+        }
+    }
+
+    /**
+     * Updates the card content. Nothing is written to preferences or disk; the
+     * caller's strings live only in the view hierarchy for the life of this
+     * popup.
+     */
+    public void render(String original, String translationOrStatus, boolean success) {
+        try {
+            final String safeOriginal = original == null ? "" : original;
+            final String safeTranslation = translationOrStatus == null ? "" : translationOrStatus;
+
+            final String translationLabel = success
+                ? ui("訳文", "Translation") : ui("状態", "Status");
+            translationCaption.setText(translationLabel);
+            translationView.setText(safeTranslation);
+            translationView.setTextColor(success ? COLOR_ACCENT : COLOR_MUTED);
+            translationView.setContentDescription(translationLabel + ": " + safeTranslation);
+
+            final String originalLabel = ui("原文", "Original");
+            originalCaption.setText(originalLabel);
+            originalView.setText(safeOriginal);
+            originalView.setContentDescription(originalLabel + ": " + safeOriginal);
+
+            resizeToContent();
+        } catch (Throwable t) {
+            Log.w(TAG, "render failed", t);
+        }
+    }
+
+    /** Explicitly closes the card. The close callback runs once, if it was showing. */
+    public void dismiss() {
+        final boolean notify = visible && !closeNotified;
+        generation++;
+        visible = false;
+        closeNotified = true;
+        layoutKnown = false;
+        unwatch();
+        try {
+            if (popup.isShowing()) popup.dismiss();
+        } catch (Throwable t) {
+            Log.w(TAG, "dismiss failed", t);
+        }
+        if (notify) notifyClosed();
+    }
+
+    public boolean isShowing() {
+        return visible && popup.isShowing();
+    }
+
+    /** Follows the bar when insets, keyboard height or the anchor position change. */
+    void followAnchor() {
+        if (!isShowing()) return;
+        int oldX = layoutX, oldTop = layoutBarTopWin, oldWidth = layoutWidth, oldMax = layoutMaxHeight;
+        if (!readAnchorGeometry(watchedDecor)) {
+            dismiss();
+        } else if (oldX != layoutX || oldTop != layoutBarTopWin
+                || oldWidth != layoutWidth || oldMax != layoutMaxHeight) {
+            updateWindow(contentHeight());
         }
     }
 
@@ -397,97 +357,6 @@ final class ReceiveCard {
         return true;
     }
 
-    /** Keeps the card attached to the bar after insets or keyboard height change. */
-    void followAnchor() {
-        if (!isShowing()) return;
-        int oldX = layoutX, oldTop = layoutBarTopWin, oldWidth = layoutWidth, oldMax = layoutMaxHeight;
-        if (!readAnchorGeometry(watchedDecor)) {
-            dismiss();
-        } else if (oldX != layoutX || oldTop != layoutBarTopWin || oldWidth != layoutWidth || oldMax != layoutMaxHeight) {
-            updateWindow(contentHeight());
-        }
-    }
-
-    /**
-     * Updates the card in place. Nothing is written to preferences; the caller's
-     * strings live only in the view hierarchy for the life of this popup.
-     */
-    public void render(String pair, String original, String translationOrStatus,
-                       boolean success, String replyLabel) {
-        try {
-            final String safePair = pair == null ? "" : pair;
-            final String safeOriginal = original == null ? "" : original;
-            final String safeTranslation = translationOrStatus == null ? "" : translationOrStatus;
-            final String safeReply = replyLabel == null ? "" : replyLabel;
-
-            if (sourceBtn != null) {
-                final String pairText = safePair.isEmpty()
-                    ? ui("原文の言語", "Original language") : safePair;
-                sourceBtn.setText(pairText + " ▾");
-                sourceBtn.setContentDescription(
-                    ui("原文の言語を変更", "Change original language") + ": " + pairText);
-            }
-            if (pairView != null) {
-                if (safePair.isEmpty()) {
-                    pairView.setText("");
-                    pairView.setVisibility(View.GONE);
-                } else {
-                    pairView.setText(safePair);
-                    pairView.setVisibility(View.VISIBLE);
-                }
-            }
-
-            final String translationLabel = success
-                ? ui("訳文", "Translation") : ui("状態", "Status");
-            translationCaption.setText(translationLabel);
-            translationView.setText(safeTranslation);
-            translationView.setTextColor(success ? COLOR_ACCENT : COLOR_MUTED);
-            translationView.setContentDescription(translationLabel + ": " + safeTranslation);
-
-            final String originalLabel = originalCaptionText();
-            originalCaption.setText(originalLabel);
-            originalView.setText(safeOriginal);
-            originalView.setContentDescription(originalLabel + ": " + safeOriginal);
-
-            final String fallbackAction = draftPreview
-                ? ui("適用", "Apply") : ui("返信", "Reply");
-            final String actionText = safeReply.isEmpty() ? fallbackAction : safeReply;
-            replyBtn.setText(actionText);
-            replyBtn.setContentDescription(actionText);
-            replyReady = success;
-            replyBtn.setEnabled(success);
-            hasRendered = true;
-            resizeToContent();
-        } catch (Throwable t) {
-            Log.w(TAG, "render failed", t);
-        }
-    }
-
-    /** Explicitly closes the card. The close callback runs once, if it was showing. */
-    public void dismiss() {
-        final boolean notify = visible && !closeNotified;
-        generation++;
-        visible = false;
-        closeNotified = true;
-        layoutKnown = false;
-        unwatch();
-        try {
-            if (popup.isShowing()) popup.dismiss();
-        } catch (Throwable t) {
-            Log.w(TAG, "dismiss failed", t);
-        }
-        if (notify) notifyClosed();
-    }
-
-    public boolean isShowing() {
-        return visible && popup.isShowing();
-    }
-
-    /** The source selector button in receive mode, or null in draft-preview mode. */
-    View sourceAnchor() {
-        return sourceBtn;
-    }
-
     private void handlePopupDismissed(int gen) {
         if (gen != generation) return;
         final boolean notify = visible && !closeNotified;
@@ -514,8 +383,7 @@ final class ReceiveCard {
             layoutWidth - root.getPaddingLeft() - root.getPaddingRight());
         final int desiredHeight = measureDesiredHeight(contentWidth)
             + root.getPaddingTop() + root.getPaddingBottom();
-        return Math.min(layoutMaxHeight, Math.max(desiredHeight,
-            dp(hasRendered ? MIN_CARD_HEIGHT_DP : DEFAULT_CARD_HEIGHT_DP)));
+        return Math.min(layoutMaxHeight, Math.max(desiredHeight, dp(MIN_CARD_HEIGHT_DP)));
     }
 
     private void updateWindow(int cardHeight) {
@@ -567,36 +435,23 @@ final class ReceiveCard {
             0, View.MeasureSpec.UNSPECIFIED);
         header.measure(widthSpec, heightSpec);
         body.measure(widthSpec, heightSpec);
-        footer.measure(widthSpec, heightSpec);
-        return header.getMeasuredHeight() + body.getMeasuredHeight() + footer.getMeasuredHeight();
-    }
-
-    private String originalCaptionText() {
-        return draftPreview ? ui("返信原文", "Original draft") : ui("原文", "Original");
-    }
-
-    private TextView caption() {
-        TextView v = new TextView(ime);
-        v.setTextSize(11);
-        v.setTextColor(COLOR_MUTED);
-        v.setGravity(Gravity.START);
-        v.setSingleLine(true);
-        v.setEllipsize(TextUtils.TruncateAt.END);
-        v.setSaveEnabled(false);
-        v.setFocusable(false);
-        v.setClickable(false);
-        // Visual captions only; the text views below carry the accessible label.
-        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        return v;
+        return header.getMeasuredHeight() + body.getMeasuredHeight();
     }
 
     private TextView contentText() {
-        TextView v = new TextView(ime);
+        TextView v = plainText();
         v.setTextColor(COLOR_TEXT);
         v.setGravity(Gravity.START | Gravity.TOP);
         v.setSingleLine(false);
         v.setEllipsize(null);
         v.setHorizontallyScrolling(false);
+        v.setPadding(0, dp(2), 0, 0);
+        return v;
+    }
+
+    /** Plain, non-interactive, non-persisting TextView used for card content. */
+    private TextView plainText() {
+        TextView v = new TextView(ime);
         v.setSaveEnabled(false);
         v.setFreezesText(false);
         // Plain text only: never clickable links and never editable.
@@ -608,7 +463,6 @@ final class ReceiveCard {
         v.setFocusableInTouchMode(false);
         v.setClickable(false);
         v.setLongClickable(false);
-        v.setPadding(0, dp(2), 0, 0);
         return v;
     }
 

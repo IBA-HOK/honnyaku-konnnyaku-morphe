@@ -14,26 +14,41 @@ import java.io.File;
  * returned by {@link #onBind}. Only messages from this app's own UID are
  * accepted. A translation result replies with {@code what=1}; failures and
  * rejected payloads reply with {@code what=2} and a human-readable
- * {@code text} error. Both copy the request's {@code arg1} into the reply's
- * {@code arg1} and carry the translation or error in {@code text}.
+ * {@code text} error. Every reply copies the request's {@code arg1} into its
+ * {@code arg1} and echoes the request's {@code arg2} into its {@code arg2},
+ * and carries the translation or error in {@code text}. Legacy callers send
+ * {@code arg2=0} and receive {@code arg2=0}.
+ *
+ * <p>Translation work is split into two lanes. The draft lane handles legacy
+ * {@code what=1} requests and {@code mode=reply}; the receive lane handles
+ * {@code mode=receive}. Each lane has its own generation counter, so a newer
+ * request in one lane supersedes only older work in that same lane and never
+ * cancels work in the other lane. An open receive card can therefore coexist
+ * with bar draft requests. All work runs on one worker thread with one native
+ * {@link Engine}, so only one decode runs at a time; work in the other lane
+ * simply waits its turn.
  *
  * <ul>
  * <li>{@code what=1} without a {@code mode} extra keeps the legacy contract:
  * {@code text} must be 1..96 UTF-16 units, the language pair is read from
  * {@link LanguageSettings}, and invalid payloads are silently ignored.</li>
  * <li>{@code what=1} with a {@code mode} extra is the extended protocol:
- * {@code mode} must be {@code receive} or {@code reply}; {@code source} must be
- * {@code auto} or a concrete {@link Languages} code; {@code target} must be a
- * concrete {@link Languages} code. The language pair is used for that request
- * only and is neither read from nor written to preferences. {@code receive}
- * accepts at most 480 UTF-16 units and {@code reply} at most 96. Text is never
- * truncated: empty, over-limit, or malformed extended payloads receive an
- * error reply.</li>
- * <li>{@code what=3} cancels all queued and in-flight translations and sends no
- * reply. It does not require {@code replyTo} and ignores {@code arg1}. Callers
- * must still discard out-of-order replies with their own revision/id check;
- * a newer {@code what=1} already supersedes older work, so cancel is only
- * needed when abandoning work without issuing a replacement.</li>
+ * {@code mode} must be {@code receive} (receive lane) or {@code reply} (draft
+ * lane); {@code source} must be {@code auto} or a concrete {@link Languages}
+ * code; {@code target} must be a concrete {@link Languages} code. The language
+ * pair is used for that request only and is neither read from nor written to
+ * preferences. {@code receive} accepts at most 480 UTF-16 units and
+ * {@code reply} at most 96. Text is never truncated: empty, over-limit, or
+ * malformed extended payloads receive an error reply.</li>
+ * <li>{@code what=3} cancels work and sends no reply. It does not require
+ * {@code replyTo} and ignores {@code arg1}. With {@code mode=receive} it
+ * cancels only the receive lane; with {@code mode=reply} or {@code mode=draft}
+ * it cancels only the draft lane. With no {@code mode} extra, or any other
+ * value, it cancels all queued and in-flight translations. Cancelling one lane
+ * never cancels the other lane. Callers must still discard out-of-order replies
+ * with their own revision/id check; a newer {@code what=1} already supersedes
+ * older work in its lane, so cancel is only needed when abandoning work
+ * without issuing a replacement.</li>
  * </ul>
  *
  * <p>The submitted text is neither logged nor persisted, and this service
@@ -55,6 +70,7 @@ public final class TranslationService extends Service {
     public static final String EXTRA_TARGET = "target";
     public static final String MODE_RECEIVE = "receive";
     public static final String MODE_REPLY = "reply";
+    private static final String MODE_DRAFT = "draft";
     private static final String ERROR_INVALID_REQUEST = "翻訳リクエストが不正です";
     private static final String ERROR_INVALID_LANGUAGE = "言語の指定が不正です";
     private static final String ERROR_EMPTY_TEXT = "翻訳する文章がありません";
@@ -63,11 +79,18 @@ public final class TranslationService extends Service {
     private static final String ERROR_REPLY_TOO_LONG =
         "返信文が長すぎます（" + REPLY_LIMIT + " UTF-16単位以内）";
     private static final int THREAD_PRIORITY = android.os.Process.THREAD_PRIORITY_BACKGROUND;
+    private static final int LANE_NONE = -1;
+    private static final int LANE_DRAFT = 0;
+    private static final int LANE_RECEIVE = 1;
 
     private final HandlerThread thread = new HandlerThread("microplamo", THREAD_PRIORITY);
     private Handler worker;
-    private volatile int generation;
-    private boolean closed;
+    private volatile int draftGeneration;
+    private volatile int receiveGeneration;
+    private volatile int runningLane = LANE_NONE;
+    private volatile boolean closed;
+    private final Object draftToken = new Object();
+    private final Object receiveToken = new Object();
     private final Engine engine = new Engine();
     private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
 
@@ -95,7 +118,7 @@ public final class TranslationService extends Service {
             return true;
         }
         if (m.what == MESSAGE_CANCEL) {
-            cancelWork();
+            cancel(m);
             return true;
         }
         if (m.what != MESSAGE_TRANSLATE || m.replyTo == null) {
@@ -103,6 +126,7 @@ public final class TranslationService extends Service {
         }
         Messenger client = m.replyTo;
         int id = m.arg1;
+        int arg2 = m.arg2;
         Bundle extras = m.getData();
         String text = stringExtra(extras, "text");
         if (text == null) {
@@ -114,21 +138,24 @@ public final class TranslationService extends Service {
             if (text.isEmpty() || text.length() > REPLY_LIMIT) {
                 return true;
             }
-            enqueue(client, id, text, null, null);
+            enqueue(client, id, arg2, text, null, null, LANE_DRAFT);
             return true;
         }
 
         String mode = stringExtra(extras, EXTRA_MODE);
         final int limit;
         final String overLimit;
+        final int lane;
         if (MODE_RECEIVE.equals(mode)) {
             limit = RECEIVE_LIMIT;
             overLimit = ERROR_RECEIVE_TOO_LONG;
+            lane = LANE_RECEIVE;
         } else if (MODE_REPLY.equals(mode)) {
             limit = REPLY_LIMIT;
             overLimit = ERROR_REPLY_TOO_LONG;
+            lane = LANE_DRAFT;
         } else {
-            reply(client, id, false, ERROR_INVALID_REQUEST);
+            reply(client, id, arg2, false, ERROR_INVALID_REQUEST);
             return true;
         }
 
@@ -136,44 +163,58 @@ public final class TranslationService extends Service {
         String target = stringExtra(extras, EXTRA_TARGET);
         if (!(Languages.AUTO.equals(source) || Languages.isLanguage(source))
                 || !Languages.isTarget(target)) {
-            reply(client, id, false, ERROR_INVALID_LANGUAGE);
+            reply(client, id, arg2, false, ERROR_INVALID_LANGUAGE);
             return true;
         }
         if (text.isEmpty()) {
-            reply(client, id, false, ERROR_EMPTY_TEXT);
+            reply(client, id, arg2, false, ERROR_EMPTY_TEXT);
             return true;
         }
         if (text.length() > limit) {
-            reply(client, id, false, overLimit);
+            reply(client, id, arg2, false, overLimit);
             return true;
         }
-        enqueue(client, id, text, source, target);
+        enqueue(client, id, arg2, text, source, target, lane);
         return true;
     }
 
     /**
-     * Schedules one translation. A null language pair means legacy mode and reads
-     * the persisted preferences; extended requests pass the explicit pair.
+     * Schedules one translation in {@code lane}. A null language pair means
+     * legacy mode and reads the persisted preferences; extended requests pass
+     * the explicit pair. A newer request only supersedes queued work in its own
+     * lane and only cancels an in-flight decode in that same lane.
      */
     private void enqueue(
-        Messenger client, int id, String text, String explicitSource, String explicitTarget
+        Messenger client, int id, int arg2, String text,
+        String explicitSource, String explicitTarget, int lane
     ) {
-        int request = ++generation;
-        worker.removeCallbacksAndMessages(null);
-        engine.cancel();
-        worker.post(() -> {
+        final int request;
+        final Object token;
+        if (lane == LANE_RECEIVE) {
+            request = ++receiveGeneration;
+            token = receiveToken;
+            worker.removeCallbacksAndMessages(receiveToken);
+        } else {
+            request = ++draftGeneration;
+            token = draftToken;
+            worker.removeCallbacksAndMessages(draftToken);
+        }
+        if (runningLane == lane) {
+            engine.cancel();
+        }
+        worker.postAtTime(() -> {
             try {
-                if (generation != request) return;
+                if (!isCurrent(lane, request)) return;
                 if (!Models.isUserUnlocked(this)) {
-                    if (generation == request) {
-                        reply(client, id, false, "端末のロックを解除してから翻訳してください");
+                    if (isCurrent(lane, request)) {
+                        reply(client, id, arg2, false, "端末のロックを解除してから翻訳してください");
                     }
                     return;
                 }
                 File model = Models.installed(this);
                 if (!model.isFile()) {
-                    if (generation == request) {
-                        reply(client, id, false, "翻訳設定からモデルを取得してください");
+                    if (isCurrent(lane, request)) {
+                        reply(client, id, arg2, false, "翻訳設定からモデルを取得してください");
                     }
                     return;
                 }
@@ -181,21 +222,67 @@ public final class TranslationService extends Service {
                     ? explicitSource : LanguageSettings.source(this);
                 String targetLang = explicitTarget != null
                     ? explicitTarget : LanguageSettings.target(this);
-                if (generation != request) return;
-                String result = engine.translate(model, text, sourceLang, targetLang).trim();
-                if (generation != request) return; // cancelled native decodes can yield partial text
-                reply(client, id, !result.isEmpty(), result.isEmpty() ? "訳がありません" : result);
+                if (!isCurrent(lane, request)) return;
+                runningLane = lane;
+                try {
+                    if (!isCurrent(lane, request)) return;
+                    String result = engine.translate(model, text, sourceLang, targetLang).trim();
+                    if (!isCurrent(lane, request)) return; // cancelled decodes can yield partial text
+                    reply(
+                        client, id, arg2, !result.isEmpty(),
+                        result.isEmpty() ? "訳がありません" : result
+                    );
+                } finally {
+                    runningLane = LANE_NONE;
+                }
             } catch (Throwable e) {
-                if (generation == request) {
-                    reply(client, id, false, "翻訳失敗 • モデルと空きメモリを確認してください");
+                if (isCurrent(lane, request)) {
+                    reply(client, id, arg2, false, "翻訳失敗 • モデルと空きメモリを確認してください");
                 }
             }
-        });
+        }, token, SystemClock.uptimeMillis());
     }
 
-    /** Cancels queued and in-flight work without sending a reply. */
-    private void cancelWork() {
-        generation++;
+    /** True while this request is still the newest one in its lane and open. */
+    private boolean isCurrent(int lane, int request) {
+        return !closed && generationForLane(lane) == request;
+    }
+
+    /** Current generation of a lane; any other value maps to the draft lane. */
+    private int generationForLane(int lane) {
+        return lane == LANE_RECEIVE ? receiveGeneration : draftGeneration;
+    }
+
+    /** Cancels work according to the request's {@code mode} extra. */
+    private void cancel(Message message) {
+        String mode = stringExtra(message.getData(), EXTRA_MODE);
+        if (MODE_RECEIVE.equals(mode)) {
+            cancelLane(LANE_RECEIVE);
+        } else if (MODE_REPLY.equals(mode) || MODE_DRAFT.equals(mode)) {
+            cancelLane(LANE_DRAFT);
+        } else {
+            cancelAll();
+        }
+    }
+
+    /** Cancels queued and in-flight work in one lane without sending a reply. */
+    private void cancelLane(int lane) {
+        if (lane == LANE_RECEIVE) {
+            receiveGeneration++;
+            worker.removeCallbacksAndMessages(receiveToken);
+        } else {
+            draftGeneration++;
+            worker.removeCallbacksAndMessages(draftToken);
+        }
+        if (runningLane == lane) {
+            engine.cancel();
+        }
+    }
+
+    /** Cancels all queued and in-flight work without sending a reply. */
+    private void cancelAll() {
+        draftGeneration++;
+        receiveGeneration++;
         worker.removeCallbacksAndMessages(null);
         engine.cancel();
     }
@@ -206,8 +293,10 @@ public final class TranslationService extends Service {
         return value instanceof String ? (String) value : null;
     }
 
-    private static void reply(Messenger client, int id, boolean success, String text) {
-        Message m = Message.obtain(null, success ? MESSAGE_OK : MESSAGE_ERROR, id, 0);
+    private static void reply(
+        Messenger client, int id, int arg2, boolean success, String text
+    ) {
+        Message m = Message.obtain(null, success ? MESSAGE_OK : MESSAGE_ERROR, id, arg2);
         m.getData().putString("text", text);
         try {
             client.send(m);
@@ -218,7 +307,7 @@ public final class TranslationService extends Service {
 
     @Override public void onDestroy() {
         closed = true;
-        cancelWork();
+        cancelAll();
         worker.post(engine::close);
         thread.quitSafely();
         super.onDestroy();

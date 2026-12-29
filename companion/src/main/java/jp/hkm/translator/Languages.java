@@ -224,6 +224,20 @@ public final class Languages {
     }
 
     /**
+     * Default pair for reading a received message, inverted from the outgoing pair:
+     * outgoing target (partner's language) to outgoing source (my language). When the
+     * outgoing source is auto, my language comes from the device locale. If both ends
+     * would be the same language, incoming source falls back to auto-detection.
+     */
+    public static String[] receivePair(String outgoingSource, String outgoingTarget,
+                                       java.util.Locale deviceLocale) {
+        String to = isLanguage(outgoingSource) ? outgoingSource : forLocale(deviceLocale);
+        String from = isLanguage(outgoingTarget) ? outgoingTarget : DEFAULT_TARGET;
+        if (from.equals(to)) from = AUTO;
+        return new String[]{from, to};
+    }
+
+    /**
      * Converts a source selection into the value passed to JNI. Upstream
      * microPLaMo treats an empty source string as auto-detect.
      */

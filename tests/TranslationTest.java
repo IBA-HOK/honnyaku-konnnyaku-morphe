@@ -142,6 +142,13 @@ public class TranslationTest {
         assert Languages.forLocale(Locale.forLanguageTag("fil-PH")).equals("tl");
         assert Languages.forLocale(Locale.forLanguageTag("pt-BR")).equals("en");
         assert Languages.forLocale(null).equals("en");
+
+        assert java.util.Arrays.equals(Languages.receivePair("ja", "en", Locale.JAPAN), new String[]{"en", "ja"});
+        assert java.util.Arrays.equals(Languages.receivePair("auto", "en", Locale.JAPAN), new String[]{"en", "ja"});
+        assert java.util.Arrays.equals(Languages.receivePair("auto", "en", Locale.US), new String[]{"auto", "en"});
+        assert java.util.Arrays.equals(Languages.receivePair("fr", "de", Locale.JAPAN), new String[]{"de", "fr"});
+        assert java.util.Arrays.equals(Languages.receivePair("en", "en", Locale.JAPAN), new String[]{"auto", "en"});
+        assert java.util.Arrays.equals(Languages.receivePair("xx", null, Locale.FRANCE), new String[]{"en", "fr"});
     }
 
     private static void checkSelectionMapping() {

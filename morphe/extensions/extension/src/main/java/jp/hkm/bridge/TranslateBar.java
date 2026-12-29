@@ -51,7 +51,7 @@ public final class TranslateBar implements ServiceConnection {
     private PopupWindow langPopup;
     private final Switch toggle;
     private final LinearLayout toggleCol;
-    private final TextView preview, original, srcBtn, tgtBtn, receiveBtn, applyBtn;
+    private final TextView preview, original, srcBtn, tgtBtn, receiveBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound, wantOverlay;
     private final Runnable pollRunnable = this::poll;
@@ -64,9 +64,11 @@ public final class TranslateBar implements ServiceConnection {
     private String source = "", result = "";
     private InputConnection connection;
     private ReceiveCard receiveCard;
-    private ReceiveCard replyPreview;
-    private InputConnection receivedIn, replyIn;
-    private String receivedText = "", receivedFrom = Languages.AUTO, ownLanguage, replyTarget;
+    private InputConnection receivedIn;
+    private String receivedText = "", receivedFrom = Languages.AUTO, receivedTo = "ja";
+    private boolean pickerIsSource;
+    private int receiveRevision;
+    private static final int ARG_DRAFT = 1, ARG_RECEIVE = 2;
 
     private static boolean allowed(EditorInfo info) {
         return info != null && Source.isSupportedInputType(info.inputType, info.imeOptions);
@@ -174,9 +176,6 @@ public final class TranslateBar implements ServiceConnection {
         original.setTextSize(11);
         preview = label(hint(), COLOR_ACCENT);
         receiveBtn = action(ui("受信\nを翻訳", "Translate\nreceived"));
-        applyBtn = action(ui("訳を\n確認", "Review\nreply"));
-        applyBtn.setContentDescription(ui("返信の訳を確認する", "Review translated reply"));
-        applyBtn.setVisibility(View.GONE);
 
         LinearLayout lines = new LinearLayout(ime);
         lines.setOrientation(LinearLayout.VERTICAL);
@@ -194,7 +193,6 @@ public final class TranslateBar implements ServiceConnection {
         row.addView(leftCol, new LinearLayout.LayoutParams(dp(80), -1));
         row.addView(toggleCol, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
-        row.addView(applyBtn, new LinearLayout.LayoutParams(dp(48), -1));
         row.addView(receiveBtn, new LinearLayout.LayoutParams(dp(64), -1));
         row.addView(settings, new LinearLayout.LayoutParams(dp(30), -1));
         row.addView(close, new LinearLayout.LayoutParams(dp(26), -1));
@@ -210,35 +208,48 @@ public final class TranslateBar implements ServiceConnection {
             if (syncingSwitch) return;
             prefs().edit().putBoolean("enabled", checked).apply();
             if (checked != enabled) {
-                if (checked) start(); else stop();
+                if (checked) start(); else stopDraft();
             }
         });
         preview.setOnClickListener(v -> {
-            if (receiveCard != null) return;
-            if (replyTarget != null) reviewReply();
-            else if (!enabled) start(); else apply();
+            if (!enabled) start(); else apply();
         });
-        applyBtn.setOnClickListener(v -> reviewReply());
         receiveBtn.setOnClickListener(v -> {
             if (receiveCard != null) receiveCard.dismiss();
-            else if (replyTarget != null) endReply();
             else openReceive();
         });
         settings.setOnClickListener(v -> openSettings());
         close.setOnClickListener(v -> { dismissed = true; hide(ime); });
-        srcBtn.setOnClickListener(v -> { if (receiveCard == null && replyTarget == null) showLanguageMenu(true, v); });
-        tgtBtn.setOnClickListener(v -> { if (receiveCard == null && replyTarget == null) showLanguageMenu(false, v); });
+        srcBtn.setOnClickListener(v -> showLanguageMenu(true, v));
+        tgtBtn.setOnClickListener(v -> showLanguageMenu(false, v));
         refreshLanguageButtons();
-        refreshConversationControls();
     }
 
     private void refreshLanguageButtons() {
-        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(LanguageSettings.source(ime), jaUi()) + "▾");
-        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(LanguageSettings.target(ime), jaUi()) + "▾");
+        String from = receiveCard != null ? receivedFrom : LanguageSettings.source(ime);
+        String to = receiveCard != null ? receivedTo : LanguageSettings.target(ime);
+        srcBtn.setText(ui("元:", "Src:") + Languages.displayLabel(from, jaUi()) + "▾");
+        tgtBtn.setText(ui("先:", "Tgt:") + Languages.displayLabel(to, jaUi()) + "▾");
     }
 
     private void showLanguageMenu(final boolean sourceSelector, View anchor) {
-        showLanguagePicker(anchor, sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
+        if (receiveCard != null) {
+            if (!sameReceiveEditor()) {
+                receiveCard.dismiss();
+                return;
+            }
+            showLanguagePicker(sourceSelector, anchor,
+                sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
+                sourceSelector ? receivedFrom : receivedTo, code -> {
+                    if (receiveCard == null || !sameReceiveEditor()) return;
+                    if (sourceSelector) receivedFrom = code; else receivedTo = code;
+                    refreshLanguageButtons();
+                    if (!receivedText.isEmpty()) requestReceived();
+                });
+            return;
+        }
+        showLanguagePicker(sourceSelector, anchor,
+            sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
             sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime), code -> {
                 LanguageSettings.save(ime, sourceSelector ? code : LanguageSettings.source(ime),
                     sourceSelector ? LanguageSettings.target(ime) : code);
@@ -250,20 +261,26 @@ public final class TranslateBar implements ServiceConnection {
             });
     }
 
-    private void showLanguagePicker(View anchor, String[] codes, String current, Consumer<String> onSelected) {
+    private void showLanguagePicker(final boolean sourceSelector, View anchor, String[] codes,
+                                    String current, Consumer<String> onSelected) {
         try {
             if (langPopup != null && langPopup.isShowing()) {
-                langPopup.dismiss();
-                langPopup = null;
-                return;
+                dismissLanguagePicker();
+                if (sourceSelector == pickerIsSource) return; // second tap on same button closes
             }
+            pickerIsSource = sourceSelector;
             ListView list = new ListView(ime);
             list.setDividerHeight(1);
             list.setBackgroundColor(COLOR_BAR);
             list.setCacheColorHint(COLOR_BAR);
             list.setFocusable(false);
             list.setItemsCanFocus(false);
-            final int rowH = dp(42);
+            final int rowH = dp(48);
+            int selectedIndex = 0;
+            for (int i = 0; i < codes.length; i++) {
+                if (codes[i].equals(current)) { selectedIndex = i; break; }
+            }
+            final int initialScroll = Math.max(0, selectedIndex - 2);
             list.setAdapter(new android.widget.BaseAdapter() {
                 @Override public int getCount() { return codes.length; }
                 @Override public Object getItem(int position) { return codes[position]; }
@@ -288,21 +305,25 @@ public final class TranslateBar implements ServiceConnection {
 
             View decor = ime.getWindow() != null ? ime.getWindow().getWindow().getDecorView() : null;
             if (decor == null) return;
-            int[] dScreen = new int[2], aScreen = new int[2], dWin = new int[2];
+            int[] dScreen = new int[2], aScreen = new int[2], rScreen = new int[2], dWin = new int[2];
             decor.getLocationOnScreen(dScreen);
             anchor.getLocationOnScreen(aScreen);
+            row.getLocationOnScreen(rScreen);
             decor.getLocationInWindow(dWin);
-            int[] rowScreen = new int[2];
-            row.getLocationOnScreen(rowScreen);
             Rect frame = new Rect();
             decor.getWindowVisibleDisplayFrame(frame);
-            int below = rowScreen[1] - aScreen[1] - anchor.getHeight();
-            int above = aScreen[1] - frame.top - dp(8);
-            boolean openBelow = above < dp(140) && below > above;
-            int listH = Math.min(dp(250), openBelow ? below : above);
+            int screenBottom = frame.bottom > rScreen[1] ? frame.bottom
+                : Math.max(rScreen[1], ime.getResources().getDisplayMetrics().heightPixels - dp(40));
+            int rowBottom = rScreen[1] + row.getHeight();
+            int above = rScreen[1] - Math.max(0, frame.top) - dp(8);
+            int below = screenBottom - rowBottom - dp(8);
+            // With a receive card above the bar, open over the keyboard so the card stays readable.
+            boolean openBelow = receiveCard != null ? below >= rowH * 2 : (above < dp(140) && below > above);
+            int listH = receiveCard != null && !openBelow
+                ? Math.min(dp(140), above) : Math.min(dp(280), openBelow ? below : above);
             if (listH < rowH) return;
-            int yWin = aScreen[1] - dScreen[1] + dWin[1] + (openBelow ? anchor.getHeight() : -listH);
-            int width = Math.min(dp(200), decor.getWidth());
+            int yWin = (openBelow ? rowBottom : rScreen[1] - listH) - dScreen[1] + dWin[1];
+            int width = Math.min(dp(210), decor.getWidth());
             if (width <= 0) return;
             int xWin = Math.max(0, Math.min(aScreen[0] - dScreen[0], decor.getWidth() - width)) + dWin[0];
 
@@ -314,6 +335,9 @@ public final class TranslateBar implements ServiceConnection {
             menu.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
             menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
             langPopup = menu;
+            menu.setOnDismissListener(() -> {
+                if (langPopup == menu) langPopup = null;
+            });
 
             list.setOnItemClickListener((parent, view, position, id) -> {
                 try {
@@ -324,6 +348,8 @@ public final class TranslateBar implements ServiceConnection {
             });
 
             menu.showAtLocation(decor, Gravity.TOP | Gravity.LEFT, xWin, yWin);
+            list.setSelection(initialScroll);
+            list.post(() -> { if (menu.isShowing()) list.setSelection(initialScroll); });
             Log.i(TAG, "lang popup shown non-focusable");
         } catch (Throwable t) {
             Log.w(TAG, "language menu failed", t);
@@ -465,7 +491,6 @@ public final class TranslateBar implements ServiceConnection {
                 popupShowing = true;
                 appliedPopupY = targetPopupY;
                 decor.requestLayout();
-                if (replyTarget != null) resumeDraft();
             } else if (targetPopupY != appliedPopupY) {
                 popup.update(0, targetPopupY, width, barH, true);
                 appliedPopupY = targetPopupY;
@@ -478,16 +503,8 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void dismissPopup() {
-        boolean wasShowing = popupShowing;
         popupShowing = false;
         if (receiveCard != null) receiveCard.dismiss();
-        if (replyTarget != null) {
-            if (!sameEditor(replyIn)) endReply();
-            else if (wasShowing) {
-                resetDraft();
-                cancelTranslation();
-            }
-        }
         try { if (popup.isShowing()) popup.dismiss(); } catch (Throwable ignored) { }
         appliedPopupY = Integer.MIN_VALUE;
     }
@@ -532,21 +549,31 @@ public final class TranslateBar implements ServiceConnection {
 
     private void stop() {
         enabled = false;
-        ReceiveCard card = receiveCard;
-        receiveCard = null;
-        if (card != null) card.dismiss();
+        if (receiveCard != null) receiveCard.dismiss(); // closeReceive() resets receive state
         dismissLanguagePicker();
+        receiveRevision++;
         receivedIn = null;
-        replyIn = null;
         receivedText = "";
-        replyTarget = null;
-        ownLanguage = null;
+        refreshLanguageButtons();
         main.removeCallbacks(checkConversation);
         resetDraft();
-        cancelTranslation();
+        cancelTranslation(null);
         releaseService();
         syncSwitch(false);
         refreshConversationControls();
+        preview.setText(hint());
+    }
+
+    /** Turns off typing translation only; an open receive card keeps its own service and text. */
+    private void stopDraft() {
+        enabled = false;
+        resetDraft();
+        if (receiveCard != null) cancelTranslation("draft");
+        else {
+            cancelTranslation(null);
+            releaseService();
+        }
+        syncSwitch(false);
         preview.setText(hint());
     }
 
@@ -565,61 +592,46 @@ public final class TranslateBar implements ServiceConnection {
             return;
         }
         remote = new Messenger(binder);
+        if (enabled) resumeDraft();
         if (receiveCard != null) requestReceived();
-        else resumeDraft();
     }
 
     private void refreshConversationControls() {
         boolean receiving = receiveCard != null;
-        boolean replying = replyTarget != null;
-        toggle.setEnabled(!receiving && !replying);
-        toggleCol.setVisibility(replying ? View.GONE : View.VISIBLE);
-        receiveBtn.setText(receiving ? ui("受信を\n閉じる", "Close\nreceived")
-            : replying ? ui("返信を\n終了", "Exit\nreply") : ui("受信\nを翻訳", "Translate\nreceived"));
+        toggle.setEnabled(true);
+        toggleCol.setVisibility(View.VISIBLE);
+        receiveBtn.setText(receiving ? ui("受信を\n閉じる", "Close\nreceived") : ui("受信\nを翻訳", "Translate\nreceived"));
         receiveBtn.setContentDescription(receiving ? ui("受信を閉じる", "Close received translation")
-            : replying ? ui("返信を終了", "Exit reply translation") : ui("受信を翻訳", "Translate received text"));
-        applyBtn.setVisibility(replying ? View.VISIBLE : View.GONE);
-        setApplyAvailable(false);
-        if (replying) {
-            srcBtn.setText(ui("返信", "Reply"));
-            tgtBtn.setText("→ " + Languages.displayLabel(replyTarget, jaUi()));
-        } else refreshLanguageButtons();
-    }
-
-    private void setApplyAvailable(boolean available) {
-        applyBtn.setEnabled(available);
-        applyBtn.setAlpha(available ? 1f : 0.5f);
+            : ui("受信を翻訳", "Translate received text"));
+        refreshLanguageButtons();
     }
 
     private void resetDraft() {
-        dismissReplyPreview();
         main.removeCallbacks(pollRunnable);
         revision++;
         connection = null;
         source = result = "";
         original.setText("");
         original.setVisibility(View.GONE);
-        setApplyAvailable(false);
     }
 
     private void resumeDraft() {
-        if (active != this || receiveCard != null) return;
-        if (!enabled && replyTarget == null) {
-            releaseService();
+        if (active != this) return;
+        if (!enabled) {
+            if (receiveCard == null) releaseService();
             preview.setText(hint());
         } else if (remote == null) {
             if (ensureService()) {
                 preview.setText(ui("接続中…", "Connecting…"));
             } else {
-                if (replyTarget == null) {
-                    enabled = false;
-                    syncSwitch(false);
-                }
+                enabled = false;
+                syncSwitch(false);
                 preview.setText(ui("翻訳を開始できませんでした", "Could not start translation"));
             }
         } else {
-            preview.setText(replyTarget != null ? ui("返信を入力", "Type your reply")
-                : ui("入力して少し待つ • 訳をタップで置換", "Type and pause • Tap to apply"));
+            if (source.isEmpty() && result.isEmpty()) {
+                preview.setText(ui("入力して少し待つ • 訳をタップで置換", "Type and pause • Tap to apply"));
+            }
             main.removeCallbacks(pollRunnable);
             poll();
         }
@@ -636,37 +648,41 @@ public final class TranslateBar implements ServiceConnection {
         InputConnection editor = ime.getCurrentInputConnection();
         if (editor == null) return;
         dismissLanguagePicker();
-        ReceiveCard card = new ReceiveCard(ime, row, this::pickReceiveSource, v -> chooseReply(), this::closeReceive);
-        if (!card.show()) {
-            preview.setText(ui("受信翻訳を表示する空きがありません", "Not enough room for received translation"));
-            return;
-        }
-        resetDraft();
-        cancelTranslation();
-        receiveCard = card;
-        receivedIn = editor;
-        main.postDelayed(checkConversation, 200);
-        receivedFrom = Languages.AUTO;
-        LocaleList locales = ime.getResources().getConfiguration().getLocales();
-        ownLanguage = Languages.forLocale(locales.isEmpty() ? null : locales.get(0));
-        refreshConversationControls();
-        preview.setText(ui("受信翻訳を表示中", "Showing received translation"));
-        // Read only on this explicit tap. Never coerce content URIs, watch updates, or write the clipboard.
-        CharSequence copied = null;
         try {
-            android.content.ClipboardManager clipboard = ime.getSystemService(android.content.ClipboardManager.class);
-            ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
-            if (clip != null && clip.getItemCount() > 0) copied = clip.getItemAt(0).getText();
-        } catch (RuntimeException ignored) { }
-        if (copied == null || copied.length() == 0) {
-            renderReceive(ui("メッセージをコピーしてから開いてください", "Copy a message before opening this card"), false);
-        } else if (copied.length() > TranslationService.RECEIVE_LIMIT) {
-            renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
-        } else if (copied.toString().trim().isEmpty()) {
-            renderReceive(ui("翻訳できるテキストがありません", "No text to translate"), false);
-        } else {
-            receivedText = copied.toString();
-            requestReceived();
+            ReceiveCard card = new ReceiveCard(ime, row, this::closeReceive);
+            if (!card.show()) {
+                preview.setText(ui("受信翻訳を表示する空きがありません", "Not enough room for received translation"));
+                return;
+            }
+            receiveCard = card;
+            receivedIn = editor;
+            LocaleList locales = ime.getResources().getConfiguration().getLocales();
+            String[] pair = Languages.receivePair(LanguageSettings.source(ime), LanguageSettings.target(ime),
+                locales.isEmpty() ? null : locales.get(0));
+            receivedFrom = pair[0];
+            receivedTo = pair[1];
+            refreshConversationControls();
+            if (enabled && draftActive() && !main.hasCallbacks(pollRunnable)) main.post(pollRunnable);
+            main.postDelayed(checkConversation, 400);
+            // Read only on this explicit tap. Never coerce content URIs, watch updates, or write the clipboard.
+            CharSequence copied = null;
+            try {
+                android.content.ClipboardManager clipboard = ime.getSystemService(android.content.ClipboardManager.class);
+                ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) copied = clip.getItemAt(0).getText();
+            } catch (RuntimeException ignored) { }
+            if (copied == null || copied.length() == 0) {
+                renderReceive(ui("メッセージをコピーしてから開いてください", "Copy a message before opening this card"), false);
+            } else if (copied.length() > TranslationService.RECEIVE_LIMIT) {
+                renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
+            } else if (copied.toString().trim().isEmpty()) {
+                renderReceive(ui("翻訳できるテキストがありません", "No text to translate"), false);
+            } else {
+                receivedText = copied.toString();
+                requestReceived();
+            }
+        } catch (Throwable t) {
+            if (receiveCard != null) receiveCard.dismiss();
         }
     }
 
@@ -680,16 +696,13 @@ public final class TranslateBar implements ServiceConnection {
         if (!ensureService()) {
             renderReceive(ui("翻訳を開始できませんでした", "Could not start translation"), false);
         } else if (remote != null) {
-            send(++revision, receivedText, TranslationService.MODE_RECEIVE, receivedFrom, ownLanguage);
+            send(++receiveRevision, receivedText, TranslationService.MODE_RECEIVE, receivedFrom, receivedTo, ARG_RECEIVE);
         }
     }
 
     private void renderReceive(String translation, boolean success) {
         if (receiveCard == null) return;
-        receiveCard.render(Languages.displayLabel(receivedFrom, jaUi()) + " → " + Languages.displayLabel(ownLanguage, jaUi()),
-            receivedText, translation, success, Languages.AUTO.equals(receivedFrom)
-                ? ui("返信言語を選ぶ", "Choose reply language")
-                : ui(Languages.displayLabel(receivedFrom, true) + "で返信", "Reply in " + Languages.displayLabel(receivedFrom, false)));
+        receiveCard.render(receivedText, translation, success);
     }
 
     private boolean sameReceiveEditor() {
@@ -702,103 +715,40 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void checkConversationEditor() {
-        if (receiveCard != null) {
-            if (!sameReceiveEditor()) {
-                receiveCard.dismiss();
-                return;
-            }
-            receiveCard.followAnchor();
-        } else if (replyTarget != null) {
-            if (!sameEditor(replyIn)) {
-                endReply();
-                return;
-            }
-            if (replyPreview != null) replyPreview.followAnchor();
-        } else return;
-        if (receiveCard != null || replyTarget != null) main.postDelayed(checkConversation, 200);
-    }
-
-    private void pickReceiveSource() {
-        if (receiveCard == null || !sameReceiveEditor() || receivedText.isEmpty()) return;
-        showLanguagePicker(receiveCard.sourceAnchor(), Languages.sourceCodes(), receivedFrom, code -> {
-            if (receiveCard == null || !sameReceiveEditor() || code.equals(receivedFrom)) return;
-            receivedFrom = code;
-            requestReceived();
-        });
-    }
-
-    private void chooseReply() {
-        if (receiveCard == null || !sameReceiveEditor()) return;
-        if (Languages.AUTO.equals(receivedFrom)) {
-            showLanguagePicker(row, Languages.targetCodes(), null, this::beginReply);
-        } else beginReply(receivedFrom);
-    }
-
-    private void beginReply(String language) {
-        if (receiveCard == null || !sameReceiveEditor()) return;
-        replyTarget = language;
-        replyIn = receivedIn;
-        receiveCard.dismiss();
+        if (receiveCard == null) return;
+        if (!sameReceiveEditor()) {
+            receiveCard.dismiss();
+            return;
+        }
+        receiveCard.followAnchor();
+        // Only explicit buttons (× or Close received) dismiss a received translation,
+        // and changing input fields also dismisses it so text never leaks across fields.
+        main.postDelayed(checkConversation, 400);
     }
 
     private void closeReceive() {
         if (receiveCard == null) return;
         receiveCard = null;
+        receiveRevision++;
         dismissLanguagePicker();
         receivedIn = null;
         receivedText = "";
-        receivedFrom = Languages.AUTO;
-        if (replyTarget == null) {
-            ownLanguage = null;
-            main.removeCallbacks(checkConversation);
-        }
-        resetDraft();
-        cancelTranslation();
-        refreshConversationControls();
-        resumeDraft();
-    }
-
-    private void endReply() {
-        replyTarget = null;
-        replyIn = null;
         main.removeCallbacks(checkConversation);
-        ownLanguage = null;
-        resetDraft();
-        cancelTranslation();
+        cancelTranslation(TranslationService.MODE_RECEIVE);
         refreshConversationControls();
-        resumeDraft();
-    }
-
-    private void reviewReply() {
-        if (!draftActive() || replyTarget == null || result.isEmpty()) return;
-        if (replyPreview != null) {
-            dismissReplyPreview();
-            return;
+        if (draftActive()) {
+            main.removeCallbacks(pollRunnable);
+            main.post(pollRunnable);
+        } else if (!enabled) {
+            releaseService();
+            preview.setText(hint());
         }
-        final int draft = revision;
-        ReceiveCard card = new ReceiveCard(ime, row, v -> {
-            if (replyPreview == null || draft != revision || !draftActive()) return;
-            dismissReplyPreview();
-            apply();
-        }, () -> replyPreview = null);
-        card.render(Languages.displayLabel(ownLanguage, jaUi()) + " → " + Languages.displayLabel(replyTarget, jaUi()),
-            source, result, true, ui("訳を入力欄に入れる", "Apply translation"));
-        if (!card.show()) {
-            preview.setText(ui("返信の訳を表示する空きがありません", "Not enough room to review the reply"));
-            return;
-        }
-        replyPreview = card;
     }
 
-    private void dismissReplyPreview() {
-        ReceiveCard card = replyPreview;
-        replyPreview = null;
-        if (card != null) card.dismiss();
-    }
-
-    private void cancelTranslation() {
+    private void cancelTranslation(String mode) {
         if (remote == null) return;
         Message m = Message.obtain(null, TranslationService.MESSAGE_CANCEL);
+        if (mode != null) m.getData().putString(TranslationService.EXTRA_MODE, mode);
         try { remote.send(m); } catch (RemoteException ignored) { }
     }
 
@@ -820,14 +770,8 @@ public final class TranslateBar implements ServiceConnection {
 
     @Override public void onServiceDisconnected(ComponentName name) {
         if (active != this) return;
-        if (receiveCard != null) {
-            revision++;
-            releaseService();
-            renderReceive(ui("切断されました。閉じてからやり直してください", "Disconnected. Close and try again."), false);
-        } else {
-            stop();
-            preview.setText(ui("切断 • タップで再接続", "Disconnected • Tap to retry"));
-        }
+        stop();
+        preview.setText(ui("切断 • タップで再接続", "Disconnected • Tap to retry"));
     }
 
     private static String readLine(InputConnection ic) {
@@ -842,11 +786,9 @@ public final class TranslateBar implements ServiceConnection {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) {
                 // Keep translation mode ON; just wait for an eligible field.
-                dismissReplyPreview();
                 connection = null;
                 source = "";
                 result = "";
-                setApplyAvailable(false);
                 return;
             }
             final int generation = revision;
@@ -867,17 +809,14 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private boolean draftActive() {
-        return active == this && receiveCard == null && remote != null
-            && (replyTarget == null ? enabled : popupShowing && sameEditor(replyIn));
+        return active == this && enabled && remote != null;
     }
 
     private void update(InputConnection ic, String next) {
         if (connection != ic || !source.equals(next)) {
-            dismissReplyPreview();
             connection = ic;
             source = next;
             result = "";
-            setApplyAvailable(false);
             int id = ++revision;
             original.setText(next);
             original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
@@ -889,11 +828,11 @@ public final class TranslateBar implements ServiceConnection {
     private void request(int id) {
         if (!draftActive() || id != revision || connection != ime.getCurrentInputConnection()
                 || !allowed(ime.getCurrentInputEditorInfo())) return;
-        send(id, source.trim(), replyTarget == null ? null : TranslationService.MODE_REPLY, ownLanguage, replyTarget);
+        send(id, source.trim(), null, null, null, ARG_DRAFT);
     }
 
-    private void send(int id, String text, String mode, String from, String to) {
-        Message m = Message.obtain(null, TranslationService.MESSAGE_TRANSLATE, id, 0);
+    private void send(int id, String text, String mode, String from, String to, int lane) {
+        Message m = Message.obtain(null, TranslationService.MESSAGE_TRANSLATE, id, lane);
         m.replyTo = replies;
         Bundle data = m.getData();
         data.putString("text", text);
@@ -906,15 +845,17 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private boolean receive(Message m) {
-        if (active != this || m.arg1 != revision || !allowed(ime.getCurrentInputEditorInfo())) return true;
+        if (active != this) return true;
         String text = m.getData().getString("text", "");
         boolean success = m.what == TranslationService.MESSAGE_OK && text != null && !text.isEmpty();
-        if (receiveCard != null) {
-            if (sameReceiveEditor()) renderReceive(text, success);
-            else receiveCard.dismiss();
+        if (m.arg2 == ARG_RECEIVE) {
+            if (receiveCard == null || m.arg1 != receiveRevision) return true;
+            if (!sameReceiveEditor()) receiveCard.dismiss();
+            else renderReceive(text, success);
             return true;
         }
-        if (!draftActive() || connection != ime.getCurrentInputConnection()) return true;
+        if (!draftActive() || m.arg1 != revision || connection != ime.getCurrentInputConnection()
+                || !allowed(ime.getCurrentInputEditorInfo())) return true;
         if (success) {
             result = text;
             preview.setText(text);
@@ -922,7 +863,6 @@ public final class TranslateBar implements ServiceConnection {
             result = "";
             preview.setText(text);
         }
-        setApplyAvailable(success && replyTarget != null);
         return true;
     }
 
@@ -968,7 +908,6 @@ public final class TranslateBar implements ServiceConnection {
                 connection = ic;
                 source = committed;
                 result = "";
-                setApplyAvailable(false);
                 original.setText(committed);
                 original.setVisibility(committed.isEmpty() ? View.GONE : View.VISIBLE);
                 preview.setText(translation);
