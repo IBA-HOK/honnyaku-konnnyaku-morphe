@@ -214,6 +214,7 @@ final class ReceiveCard {
 
         originalCaption = caption();
         originalCaption.setText(originalCaptionText());
+        originalCaption.setPadding(0, dp(12), 0, 0);
         originalView = contentText();
         originalView.setTextSize(15);
         originalView.setTextColor(COLOR_MUTED);
@@ -224,9 +225,7 @@ final class ReceiveCard {
         body.setSaveEnabled(false);
         body.addView(translationCaption, matchWrap());
         body.addView(translationView, matchWrap());
-        LinearLayout.LayoutParams originalParams = matchWrap();
-        originalParams.topMargin = dp(12);
-        body.addView(originalCaption, originalParams);
+        body.addView(originalCaption, matchWrap());
         body.addView(originalView, matchWrap());
 
         scroll = new ScrollView(ime);
