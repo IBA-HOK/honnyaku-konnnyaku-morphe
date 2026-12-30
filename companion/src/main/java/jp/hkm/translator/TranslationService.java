@@ -22,11 +22,14 @@ import java.io.File;
  * <p>Translation work is split into two lanes. The draft lane handles legacy
  * {@code what=1} requests and {@code mode=reply}; the receive lane handles
  * {@code mode=receive}. Each lane has its own generation counter, so a newer
- * request in one lane supersedes only older work in that same lane and never
- * cancels work in the other lane. An open receive card can therefore coexist
- * with bar draft requests. All work runs on one worker thread with one native
- * {@link Engine}, so only one decode runs at a time; work in the other lane
- * simply waits its turn.
+ * request in one lane supersedes only older work in that same lane. Drafts have
+ * priority: submitting a draft cancels an in-progress receive decode and
+ * reschedules the still-current receive request after the draft. A cancelled
+ * decode may return partial text from the engine; that attempt is no longer
+ * current and its result is discarded instead of being delivered. An open
+ * receive card can therefore coexist with bar draft requests. All work runs on
+ * one worker thread with one native {@link Engine}, so only one decode runs at
+ * a time; work in the other lane waits its turn.
  *
  * <ul>
  * <li>{@code what=1} without a {@code mode} extra keeps the legacy contract:
@@ -79,20 +82,40 @@ public final class TranslationService extends Service {
     private static final String ERROR_REPLY_TOO_LONG =
         "返信文が長すぎます（" + REPLY_LIMIT + " UTF-16単位以内）";
     private static final int THREAD_PRIORITY = android.os.Process.THREAD_PRIORITY_BACKGROUND;
-    private static final int LANE_NONE = -1;
-    private static final int LANE_DRAFT = 0;
-    private static final int LANE_RECEIVE = 1;
+    private static final int LANE_NONE = TranslationLaneState.LANE_NONE;
+    private static final int LANE_DRAFT = TranslationLaneState.LANE_DRAFT;
+    private static final int LANE_RECEIVE = TranslationLaneState.LANE_RECEIVE;
 
     private final HandlerThread thread = new HandlerThread("microplamo", THREAD_PRIORITY);
     private Handler worker;
-    private volatile int draftGeneration;
-    private volatile int receiveGeneration;
-    private volatile int runningLane = LANE_NONE;
+    private final TranslationLaneState lanes = new TranslationLaneState();
     private volatile boolean closed;
     private final Object draftToken = new Object();
     private final Object receiveToken = new Object();
     private final Engine engine = new Engine();
     private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
+
+    /** Receive payload kept so a preempted receive request can be rescheduled. */
+    private static final class ReceiveJob {
+        final Messenger client;
+        final int id;
+        final int arg2;
+        final String text;
+        final String source;
+        final String target;
+
+        ReceiveJob(
+            Messenger client, int id, int arg2, String text,
+            String source, String target
+        ) {
+            this.client = client;
+            this.id = id;
+            this.arg2 = arg2;
+            this.text = text;
+            this.source = source;
+            this.target = target;
+        }
+    }
 
     @Override public void onCreate() {
         super.onCreate();
@@ -181,79 +204,159 @@ public final class TranslationService extends Service {
     /**
      * Schedules one translation in {@code lane}. A null language pair means
      * legacy mode and reads the persisted preferences; extended requests pass
-     * the explicit pair. A newer request only supersedes queued work in its own
-     * lane and only cancels an in-flight decode in that same lane.
+     * the explicit pair. A newer draft supersedes older draft work and preempts
+     * a receive attempt, posting the still-current receive request after the
+     * draft. A newer receive supersedes only older receive work.
      */
     private void enqueue(
         Messenger client, int id, int arg2, String text,
         String explicitSource, String explicitTarget, int lane
     ) {
-        final int request;
-        final Object token;
         if (lane == LANE_RECEIVE) {
-            request = ++receiveGeneration;
-            token = receiveToken;
+            TranslationLaneState.ReceiveTicket ticket = lanes.submitReceive(
+                new ReceiveJob(client, id, arg2, text, explicitSource, explicitTarget));
             worker.removeCallbacksAndMessages(receiveToken);
-        } else {
-            request = ++draftGeneration;
-            token = draftToken;
-            worker.removeCallbacksAndMessages(draftToken);
+            lanes.cancelIfRunning(LANE_RECEIVE, engine::cancel);
+            postReceive(ticket);
+            return;
         }
-        if (runningLane == lane) {
-            engine.cancel();
+
+        TranslationLaneState.DraftSubmission draft = lanes.submitDraft();
+        worker.removeCallbacksAndMessages(draftToken);
+        lanes.cancelIfRunning(LANE_DRAFT, engine::cancel);
+        TranslationLaneState.ReceiveTicket receive = draft.rescheduledReceive;
+        if (receive != null) {
+            worker.removeCallbacksAndMessages(receiveToken);
+            lanes.cancelIfRunning(LANE_RECEIVE, engine::cancel);
         }
-        worker.postAtTime(() -> {
-            try {
-                if (!isCurrent(lane, request)) return;
-                if (!Models.isUserUnlocked(this)) {
-                    if (isCurrent(lane, request)) {
-                        reply(client, id, arg2, false, "端末のロックを解除してから翻訳してください");
-                    }
-                    return;
+        // Post the draft before the rescheduled receive. Handler messages with the
+        // same timestamp run in insertion order, so the draft always goes first.
+        postDraft(client, id, arg2, text, explicitSource, explicitTarget, draft.request);
+        if (receive != null) {
+            postReceive(receive);
+        }
+    }
+
+    private void postDraft(
+        Messenger client, int id, int arg2, String text,
+        String explicitSource, String explicitTarget, int request
+    ) {
+        worker.postAtTime(() -> runDraft(
+            client, id, arg2, text, explicitSource, explicitTarget, request
+        ), draftToken, SystemClock.uptimeMillis());
+    }
+
+    private void postReceive(TranslationLaneState.ReceiveTicket ticket) {
+        worker.postAtTime(() -> runReceive(ticket), receiveToken, SystemClock.uptimeMillis());
+    }
+
+    private void runDraft(
+        Messenger client, int id, int arg2, String text,
+        String explicitSource, String explicitTarget, int request
+    ) {
+        try {
+            if (!isDraftCurrent(request)) return;
+            if (!Models.isUserUnlocked(this)) {
+                if (isDraftCurrent(request)) {
+                    reply(client, id, arg2, false, "端末のロックを解除してから翻訳してください");
                 }
-                File model = Models.installed(this);
-                if (!model.isFile()) {
-                    if (isCurrent(lane, request)) {
-                        reply(client, id, arg2, false, "翻訳設定からモデルを取得してください");
-                    }
-                    return;
-                }
-                String sourceLang = explicitSource != null
-                    ? explicitSource : LanguageSettings.source(this);
-                String targetLang = explicitTarget != null
-                    ? explicitTarget : LanguageSettings.target(this);
-                if (!isCurrent(lane, request)) return;
-                runningLane = lane;
-                try {
-                    if (!isCurrent(lane, request)) return;
-                    String result = engine.translate(
-                        model, text, sourceLang, targetLang,
-                        () -> isCurrent(lane, request)
-                    ).trim();
-                    if (!isCurrent(lane, request)) return; // cancelled decodes can yield partial text
-                    reply(
-                        client, id, arg2, !result.isEmpty(),
-                        result.isEmpty() ? "訳がありません" : result
-                    );
-                } finally {
-                    runningLane = LANE_NONE;
-                }
-            } catch (Throwable e) {
-                if (isCurrent(lane, request)) {
-                    reply(client, id, arg2, false, "翻訳失敗 • モデルと空きメモリを確認してください");
-                }
+                return;
             }
-        }, token, SystemClock.uptimeMillis());
+            File model = Models.installed(this);
+            if (!model.isFile()) {
+                if (isDraftCurrent(request)) {
+                    reply(client, id, arg2, false, "翻訳設定からモデルを取得してください");
+                }
+                return;
+            }
+            String sourceLang = explicitSource != null
+                ? explicitSource : LanguageSettings.source(this);
+            String targetLang = explicitTarget != null
+                ? explicitTarget : LanguageSettings.target(this);
+            if (!lanes.beginDraftAttempt(request)) return;
+            try {
+                String result = engine.translate(
+                    model, text, sourceLang, targetLang,
+                    () -> isDraftCurrent(request)
+                ).trim();
+                if (!isDraftCurrent(request)) return; // cancelled decodes can yield partial text
+                reply(
+                    client, id, arg2, !result.isEmpty(),
+                    result.isEmpty() ? "訳がありません" : result
+                );
+            } finally {
+                lanes.leaveLane(LANE_DRAFT);
+            }
+        } catch (Throwable e) {
+            if (isDraftCurrent(request)) {
+                reply(client, id, arg2, false, "翻訳失敗 • モデルと空きメモリを確認してください");
+            }
+        }
+    }
+
+    private void runReceive(TranslationLaneState.ReceiveTicket ticket) {
+        ReceiveJob job = null;
+        try {
+            if (!isReceiveCurrent(ticket)) return;
+            job = (ReceiveJob) ticket.job;
+            if (!Models.isUserUnlocked(this)) {
+                if (finishReceive(ticket)) {
+                    reply(job.client, job.id, job.arg2, false,
+                        "端末のロックを解除してから翻訳してください");
+                }
+                return;
+            }
+            File model = Models.installed(this);
+            if (!model.isFile()) {
+                if (finishReceive(ticket)) {
+                    reply(job.client, job.id, job.arg2, false,
+                        "翻訳設定からモデルを取得してください");
+                }
+                return;
+            }
+            String sourceLang = job.source != null
+                ? job.source : LanguageSettings.source(this);
+            String targetLang = job.target != null
+                ? job.target : LanguageSettings.target(this);
+            if (!lanes.beginReceiveAttempt(ticket)) return;
+            try {
+                String result = engine.translate(
+                    model, job.text, sourceLang, targetLang,
+                    () -> isReceiveCurrent(ticket)
+                ).trim();
+                if (!finishReceive(ticket)) return; // preempted decodes can yield partial text
+                reply(
+                    job.client, job.id, job.arg2, !result.isEmpty(),
+                    result.isEmpty() ? "訳がありません" : result
+                );
+            } finally {
+                lanes.leaveLane(LANE_RECEIVE);
+            }
+        } catch (Throwable e) {
+            if (job != null && finishReceive(ticket)) {
+                reply(job.client, job.id, job.arg2, false,
+                    "翻訳失敗 • モデルと空きメモリを確認してください");
+            }
+        }
     }
 
     /** True while this request is still the newest one in its lane and open. */
-    private boolean isCurrent(int lane, int request) {
-        return !closed && generationForLane(lane) == request;
+    private boolean isDraftCurrent(int request) {
+        return !closed && lanes.isDraftCurrent(request);
     }
 
-    /** Current generation of a lane; any other value maps to the draft lane. */
-    private int generationForLane(int lane) {
-        return lane == LANE_RECEIVE ? receiveGeneration : draftGeneration;
+    /** True while this receive request and attempt are still current and open. */
+    private boolean isReceiveCurrent(TranslationLaneState.ReceiveTicket ticket) {
+        return !closed && lanes.isReceiveCurrent(ticket);
+    }
+
+    /**
+     * Atomically completes a receive request. A preempted or cancelled attempt
+     * returns false so its partial decode is never delivered and the request
+     * stays available for rescheduling.
+     */
+    private boolean finishReceive(TranslationLaneState.ReceiveTicket ticket) {
+        return !closed && lanes.completeReceive(ticket);
     }
 
     /** Cancels work according to the request's {@code mode} extra. */
@@ -270,22 +373,18 @@ public final class TranslationService extends Service {
 
     /** Cancels queued and in-flight work in one lane without sending a reply. */
     private void cancelLane(int lane) {
+        lanes.cancelLane(lane);
         if (lane == LANE_RECEIVE) {
-            receiveGeneration++;
             worker.removeCallbacksAndMessages(receiveToken);
         } else {
-            draftGeneration++;
             worker.removeCallbacksAndMessages(draftToken);
         }
-        if (runningLane == lane) {
-            engine.cancel();
-        }
+        lanes.cancelIfRunning(lane, engine::cancel);
     }
 
     /** Cancels all queued and in-flight work without sending a reply. */
     private void cancelAll() {
-        draftGeneration++;
-        receiveGeneration++;
+        lanes.cancelAll();
         worker.removeCallbacksAndMessages(null);
         engine.cancel();
     }

@@ -5,10 +5,25 @@ final class Source {
 
     // Reject truncated lines rather than offering to replace part of a word.
     static String line(CharSequence before) {
-        if (before == null) return "";
+        String s = lineWithin(before, LIMIT);
+        return s == null ? "" : s;
+    }
+
+    /**
+     * Returns the complete current line before the cursor when it fits within
+     * {@code limit} UTF-16 units, or null when the read was truncated, too long,
+     * blank or cut through a surrogate pair. Callers must request at most
+     * {@code limit + 1} UTF-16 units; the extra unit distinguishes a complete line
+     * of exactly {@code limit} units from one that continues beyond the read.
+     */
+    static String lineWithin(CharSequence before, int limit) {
+        if (before == null || limit < 0) return null;
         String s = before.toString();
-        s = s.substring(1 + Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r')));
-        if (s.length() > LIMIT || s.trim().isEmpty() || Character.isLowSurrogate(s.charAt(0))) return "";
+        int boundary = Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'));
+        boolean complete = boundary >= 0 || s.length() <= limit;
+        s = s.substring(boundary + 1);
+        if (!complete || s.length() > limit || s.trim().isEmpty()) return null;
+        if (Character.isLowSurrogate(s.charAt(0))) return null;
         return s;
     }
 

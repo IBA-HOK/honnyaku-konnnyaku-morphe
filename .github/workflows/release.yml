@@ -21,7 +21,8 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    # RC tags can produce signed artifacts, never a stable release.
+    if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && inputs.sign && inputs.tag == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -29,6 +30,10 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == tag && ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            echo 'Expected vMAJOR.MINOR.PATCH-rc.N for a prerelease build' >&2
+            exit 1
+          fi
           if [[ -n "$TAG" && ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid release tag: $TAG" >&2
             exit 1
@@ -54,7 +59,7 @@ jobs:
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/main' && (inputs.sign || inputs.tag != '')
+    if: (github.ref == 'refs/heads/main' && (inputs.sign || inputs.tag != '')) || (github.ref_type == 'tag' && inputs.sign && inputs.tag == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

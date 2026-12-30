@@ -19,6 +19,7 @@ public class TranslationTest {
 
     public static void main(String[] args) {
         checkSourceSafety();
+        checkCommitEditing();
         checkLanguageCatalog();
         checkDefaultsAndValidation();
         checkSelectionMapping();
@@ -35,6 +36,15 @@ public class TranslationTest {
         assert Source.line("\udc00abc").isEmpty();
         assert Source.replace("  hello \t", " こんにちは ").equals("  こんにちは \t");
 
+        // Complete-line reads distinguish an exact-length line from a truncated one.
+        assert Source.lineWithin("x".repeat(96), 96).equals("x".repeat(96));
+        assert Source.lineWithin("x".repeat(97), 96) == null;
+        assert Source.lineWithin("old\n  hello ", 96).equals("  hello ");
+        assert Source.lineWithin("a".repeat(20) + "\n" + "b".repeat(3), 3).equals("bbb");
+        assert Source.lineWithin("a\n" + "b".repeat(4), 3) == null;
+        assert Source.lineWithin("abc", 2) == null;
+        assert Source.lineWithin("", 3) == null;
+
         // Chrome URL bar (URI), web inputs and app filter boxes must be allowed; passwords must not.
         assert Source.isSupportedInputType(1 | 16, 0); // TYPE_CLASS_TEXT | URI
         assert Source.isSupportedInputType(1 | 160, 0); // WEB_EDIT_TEXT
@@ -45,6 +55,85 @@ public class TranslationTest {
         assert !Source.isSupportedInputType(1 | 224, 0); // WEB_PASSWORD
         assert !Source.isSupportedInputType(2, 0); // NUMBER
         assert !Source.isSupportedInputType(1, 0x1000000); // NO_PERSONALIZED_LEARNING
+    }
+
+    private static void checkCommitEditing() {
+        EditorDraft draft = new EditorDraft();
+        assert draft.anchor() == null;
+        assert !draft.hasAnchor();
+        assert !draft.canUndo();
+        assert draft.suffix("text") == null;
+        assert draft.undoLine("text") == null;
+        assert !draft.completeUndo();
+
+        draft.commitWhole("こんにちは", "Hello");
+        assert draft.hasAnchor();
+        assert draft.anchor().equals("Hello");
+        assert draft.canUndo();
+        assert draft.suffix("Hello").isEmpty();
+        assert draft.suffix("Hello world").equals(" world");
+        assert draft.suffix("hello") == null; // committed prefix was edited
+
+        // Undo previews preserve text typed after the committed anchor.
+        assert draft.undoLine("Hello world").equals("こんにちは world");
+        assert draft.undoLine("Hello").equals("こんにちは");
+        assert draft.undoLine("Other") == null;
+        // History changes only after the caller confirms the write.
+        assert draft.completeUndo();
+        assert draft.anchor() == null;
+        assert !draft.hasAnchor();
+        assert !draft.canUndo();
+        assert !draft.completeUndo();
+
+        // A suffix commit replaces only the newly typed part; undo steps back
+        // through both commits while keeping later typing.
+        draft.commitWhole("a", "A");
+        draft.commitSuffix("b", "B");
+        assert draft.anchor().equals("AB");
+        assert draft.suffix("AB").isEmpty();
+        assert draft.suffix("ABC").equals("C");
+        assert draft.undoDepth() == 2;
+        assert draft.undoLine("ABc").equals("Abc");
+        assert draft.completeUndo();
+        assert draft.anchor().equals("A");
+        assert draft.suffix("Abc").equals("bc");
+        assert draft.undoLine("Abc").equals("abc");
+        assert draft.completeUndo();
+        assert draft.anchor() == null;
+        assert draft.undoDepth() == 0;
+
+        // Normal editing inside the committed prefix stops suffix translation
+        // rather than guessing where the committed text went.
+        draft.commitWhole("x", "X");
+        draft.commitSuffix("y", "Y");
+        assert draft.anchor().equals("XY");
+        assert draft.suffix("XY").isEmpty();
+        assert draft.suffix("ZXY") == null;
+        draft.clear();
+        assert !draft.hasAnchor();
+        assert !draft.canUndo();
+
+        // A suffix commit without a live anchor, and an over-long anchor, drop
+        // tracking instead of retaining unbounded text.
+        EditorDraft noAnchor = new EditorDraft();
+        noAnchor.commitSuffix("x", "y");
+        assert !noAnchor.hasAnchor();
+        assert !noAnchor.canUndo();
+
+        EditorDraft capped = new EditorDraft();
+        capped.commitWhole("short", "x".repeat(EditorDraft.MAX_ANCHOR));
+        assert capped.hasAnchor();
+        capped.commitSuffix("suffix", "more");
+        assert !capped.hasAnchor();
+        assert !capped.canUndo();
+
+        EditorDraft deep = new EditorDraft();
+        deep.commitWhole("start", "start");
+        for (int i = 0; i < EditorDraft.MAX_UNDO + 3; i++) {
+            deep.commitSuffix("s", "S");
+        }
+        assert deep.undoDepth() == EditorDraft.MAX_UNDO;
+        assert deep.anchor().length() == "start".length() + EditorDraft.MAX_UNDO + 3;
     }
 
     private static void checkLanguageCatalog() {

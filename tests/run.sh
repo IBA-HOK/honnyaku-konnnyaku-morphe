@@ -8,11 +8,15 @@ javac -encoding UTF-8 -d "$out" tests/TranslationTest.java \
   tests/InferenceThreadsTest.java companion/src/main/java/jp/hkm/translator/InferenceThreads.java \
   companion/src/main/java/jp/hkm/translator/Engine.java \
   morphe/extensions/extension/src/main/java/jp/hkm/bridge/Source.java \
+  morphe/extensions/extension/src/main/java/jp/hkm/bridge/EditorDraft.java \
+  tests/TranslationLaneStateTest.java \
+  companion/src/main/java/jp/hkm/translator/TranslationLaneState.java \
   companion/src/main/java/jp/hkm/translator/Languages.java \
   companion/src/main/java/jp/hkm/translator/UiText.java
 java -ea -cp "$out" jp.hkm.bridge.TranslationTest
 java -ea -cp "$out" jp.hkm.translator.EngineTest
 java -ea -cp "$out" jp.hkm.translator.InferenceThreadsTest
+java -ea -cp "$out" jp.hkm.translator.TranslationLaneStateTest
 java -ea -XX:ActiveProcessorCount=2 -cp "$out" jp.hkm.translator.EngineTest
 bash tests/models.sh
 if [[ -n ${ANDROID_HOME:-} ]]; then

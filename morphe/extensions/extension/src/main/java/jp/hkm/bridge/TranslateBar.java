@@ -53,7 +53,7 @@ public final class TranslateBar implements ServiceConnection {
     private PopupWindow langPopup;
     private final Switch toggle;
     private final LinearLayout toggleCol;
-    private final TextView preview, original, srcBtn, tgtBtn, receiveBtn;
+    private final TextView preview, original, srcBtn, tgtBtn, receiveBtn, undoBtn;
     private final WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
     private boolean added, enabled, bound, wantOverlay;
     private final Runnable pollRunnable = this::poll;
@@ -68,8 +68,13 @@ public final class TranslateBar implements ServiceConnection {
     private final String editorPackage;
     private final int editorField;
     private final AtomicInteger readEpoch = new AtomicInteger();
-    private String source = "", result = "";
+    private String source = "", result = "", requestText = "";
     private InputConnection connection;
+    // The connection whose text produced the committed anchor/undo history. A new
+    // connection ends the session, so text from it must never be remembered.
+    private InputConnection historyIn;
+    private int historyStart = -1;
+    private final EditorDraft editor = new EditorDraft();
     private ReceiveCard receiveCard;
     private InputConnection receivedIn;
     private String receivedText = "", receivedFrom = Languages.AUTO, receivedTo = "ja";
@@ -216,6 +221,9 @@ public final class TranslateBar implements ServiceConnection {
         original.setTextSize(11);
         preview = label(hint(), COLOR_ACCENT);
         receiveBtn = action(ui("受信\nを翻訳", "Translate\nreceived"));
+        undoBtn = action(ui("元に戻す", "Undo"));
+        undoBtn.setPadding(dp(4), 0, dp(4), 0);
+        undoBtn.setVisibility(View.GONE);
 
         LinearLayout lines = new LinearLayout(ime);
         lines.setOrientation(LinearLayout.VERTICAL);
@@ -233,6 +241,7 @@ public final class TranslateBar implements ServiceConnection {
         row.addView(leftCol, new LinearLayout.LayoutParams(dp(80), -1));
         row.addView(toggleCol, -2, -1);
         row.addView(lines, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(undoBtn, new LinearLayout.LayoutParams(-2, -1));
         row.addView(receiveBtn, new LinearLayout.LayoutParams(dp(64), -1));
         row.addView(settings, new LinearLayout.LayoutParams(dp(30), -1));
         row.addView(close, new LinearLayout.LayoutParams(dp(26), -1));
@@ -258,11 +267,13 @@ public final class TranslateBar implements ServiceConnection {
             if (receiveCard != null) receiveCard.dismiss();
             else openReceive();
         });
+        undoBtn.setOnClickListener(v -> undoLastCommit());
         settings.setOnClickListener(v -> openSettings());
         close.setOnClickListener(v -> { dismissed = true; hide(ime); });
         srcBtn.setOnClickListener(v -> showLanguageMenu(true, v));
         tgtBtn.setOnClickListener(v -> showLanguageMenu(false, v));
         refreshLanguageButtons();
+        refreshUndoButton();
     }
 
     private void refreshLanguageButtons() {
@@ -275,14 +286,34 @@ public final class TranslateBar implements ServiceConnection {
         showLanguagePicker(sourceSelector, sourceSelector ? 1 : 2, anchor,
             sourceSelector ? Languages.sourceCodes() : Languages.targetCodes(),
             sourceSelector ? LanguageSettings.source(ime) : LanguageSettings.target(ime), code -> {
-                LanguageSettings.save(ime, sourceSelector ? code : LanguageSettings.source(ime),
-                    sourceSelector ? LanguageSettings.target(ime) : code);
+                String source = LanguageSettings.source(ime);
+                String target = LanguageSettings.target(ime);
+                boolean changed = sourceSelector ? !code.equals(source) : !code.equals(target);
+                LanguageSettings.save(ime, sourceSelector ? code : source,
+                    sourceSelector ? target : code);
                 refreshLanguageButtons();
-                if (enabled) {
+                // Re-selecting the active language must not discard the draft. Only a
+                // real language change cancels queued/in-flight work and retries.
+                if (changed && enabled) {
+                    cancelTranslation(TranslationService.MODE_REPLY);
                     resetDraft();
                     resumeDraft();
                 }
             });
+    }
+
+    private void clearEditHistory() {
+        editor.clear();
+        historyIn = null;
+        historyStart = -1;
+        refreshUndoButton();
+    }
+
+    private void refreshUndoButton() {
+        if (undoBtn == null) return;
+        undoBtn.setVisibility(editor.canUndo() ? View.VISIBLE : View.GONE);
+        undoBtn.setText(ui("元に戻す", "Undo"));
+        undoBtn.setContentDescription(ui("翻訳を元に戻す", "Undo translation"));
     }
 
     private void showReceiveLanguageMenu(final boolean sourceSelector, View anchor) {
@@ -654,6 +685,7 @@ public final class TranslateBar implements ServiceConnection {
         receivedText = "";
         main.removeCallbacks(checkConversation);
         resetDraft();
+        clearEditHistory();
         cancelTranslation(null);
         releaseService();
         syncSwitch(false);
@@ -665,7 +697,8 @@ public final class TranslateBar implements ServiceConnection {
     private void stopDraft() {
         enabled = false;
         resetDraft();
-        if (receiveCard != null) cancelTranslation("draft");
+        clearEditHistory();
+        if (receiveCard != null) cancelTranslation(TranslationService.MODE_REPLY);
         else {
             cancelTranslation(null);
             releaseService();
@@ -704,6 +737,7 @@ public final class TranslateBar implements ServiceConnection {
             : ui("受信を翻訳", "Translate received text", ja));
         refreshLanguageButtons();
         refreshReceiveButtons();
+        refreshUndoButton();
     }
 
     private void resetDraft() {
@@ -711,7 +745,7 @@ public final class TranslateBar implements ServiceConnection {
         readEpoch.incrementAndGet();
         revision++;
         connection = null;
-        source = result = "";
+        source = result = requestText = "";
         original.setText("");
         original.setVisibility(View.GONE);
     }
@@ -926,9 +960,21 @@ public final class TranslateBar implements ServiceConnection {
         preview.setText(ui("切断 • タップで再接続", "Disconnected • Tap to retry"));
     }
 
-    private String readLine(InputConnection ic, int epoch, int generation) {
+    /**
+     * Reads the complete line before the cursor, or null when a selection or a stale
+     * read makes the line unavailable. When a committed prefix is being tracked it
+     * must still start the line; only then may the short suffix limit apply.
+     */
+    private String readLine(InputConnection ic, int epoch, int generation, String anchor) {
         CharSequence selected = ic.getSelectedText(0);
-        if ((selected != null && selected.length() > 0) || !readCurrent(epoch, generation)) return "";
+        if ((selected != null && selected.length() > 0) || !readCurrent(epoch, generation)) return null;
+        if (anchor != null && !anchor.isEmpty()) {
+            int max = anchor.length() + Source.LIMIT;
+            String line = Source.lineWithin(ic.getTextBeforeCursor(max + 1, 0), max);
+            if (line != null && line.startsWith(anchor)) return line;
+            // The prefix was edited or the line is too long to verify. Fall back to the
+            // normal limit; update() drops the now-invalid anchor.
+        }
         return Source.line(ic.getTextBeforeCursor(Source.LIMIT + 1, 0));
     }
 
@@ -938,13 +984,22 @@ public final class TranslateBar implements ServiceConnection {
             InputConnection ic = ime.getCurrentInputConnection();
             if (ic == null || !allowed(ime.getCurrentInputEditorInfo())) {
                 // Keep translation mode ON; just wait for an eligible field.
+                if (historyIn != null) clearEditHistory();
                 connection = null;
                 source = "";
                 result = "";
+                requestText = "";
                 return;
+            }
+            if (historyIn != null && historyIn != ic) {
+                // A different field/connection means the remembered text belongs to a
+                // session that ended. Never carry it into this editor.
+                clearEditHistory();
+                resetDraft();
             }
             final int generation = revision;
             final int epoch = readEpoch.get();
+            final String anchor = editor.anchor();
             final InputConnection icRef = ic;
             // At most one read may be queued or running. Polls that arrive while a read is
             // outstanding are dropped instead of growing an unbounded work queue.
@@ -953,8 +1008,8 @@ public final class TranslateBar implements ServiceConnection {
                     try {
                         // A queued read must not touch the editor after stop/restart/supersession.
                         if (!readCurrent(epoch, generation)) return;
-                        String next = "";
-                        try { next = readLine(icRef, epoch, generation); } catch (Throwable ignored) { }
+                        String next = null;
+                        try { next = readLine(icRef, epoch, generation, anchor); } catch (Throwable ignored) { }
                         final String line = next;
                         main.post(() -> {
                             if (!draftActive() || !readCurrent(epoch, generation)) return;
@@ -985,23 +1040,48 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private void update(InputConnection ic, String next) {
-        if (connection != ic || !source.equals(next)) {
-            connection = ic;
-            source = next;
-            result = "";
-            int id = ++revision;
-            original.setText(next);
-            original.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-            String trimmed = next.trim();
-            preview.setText(trimmed.isEmpty() ? ui("短い単語・文を入力してください", "Type a short phrase") : ui("翻訳中…", "Translating…"));
-            if (!trimmed.isEmpty()) main.postDelayed(() -> request(id), 280);
+        if (next == null) {
+            // A selection (or an unavailable read) pauses the draft. Drop the pending
+            // preview/reply but keep the committed anchor for when the selection clears.
+            if (connection != ic || !source.isEmpty() || !result.isEmpty() || !requestText.isEmpty()) {
+                connection = ic;
+                source = result = requestText = "";
+                revision++;
+                original.setText("");
+                original.setVisibility(View.GONE);
+                preview.setText(ui("短い単語・文を入力してください", "Type a short phrase"));
+            }
+            return;
         }
+        if (editor.hasAnchor() && editor.suffix(next) == null) {
+            // Normal editing changed the committed prefix. The field no longer matches
+            // what was written, so history cannot be verified or undone safely.
+            clearEditHistory();
+        }
+        if (connection == ic && source.equals(next)) return;
+        connection = ic;
+        source = next;
+        result = "";
+        boolean anchored = editor.hasAnchor();
+        String active = anchored ? editor.suffix(next) : next;
+        if (active == null) active = "";
+        requestText = active.trim();
+        int id = ++revision;
+        original.setText(active);
+        original.setVisibility(requestText.isEmpty() ? View.GONE : View.VISIBLE);
+        preview.setText(requestText.isEmpty()
+            ? ui("短い単語・文を入力してください", "Type a short phrase")
+            : ui("翻訳中…", "Translating…"));
+        if (!requestText.isEmpty()) main.postDelayed(() -> request(id), 280);
     }
 
     private void request(int id) {
         if (!draftActive() || id != revision || connection != ime.getCurrentInputConnection()
-                || !allowed(ime.getCurrentInputEditorInfo())) return;
-        send(id, source.trim(), null, null, null, ARG_DRAFT);
+                || !allowed(ime.getCurrentInputEditorInfo()) || requestText.isEmpty()) return;
+        // Snapshot the language pair in the request so a later settings change cannot
+        // change the meaning of an already queued translation.
+        send(id, requestText, TranslationService.MODE_REPLY,
+            LanguageSettings.source(ime), LanguageSettings.target(ime), ARG_DRAFT);
     }
 
     private void send(int id, String text, String mode, String from, String to, int lane) {
@@ -1055,38 +1135,69 @@ public final class TranslateBar implements ServiceConnection {
             InputConnection ic = ime.getCurrentInputConnection();
             if (translation == null || translation.isEmpty() || ic == null || ic != connection
                     || !allowed(ime.getCurrentInputEditorInfo())) return false;
+            String anchor = editor.anchor();
+            if (anchor != null && historyIn != ic) {
+                clearEditHistory();
+                anchor = null;
+            }
+            if (anchor != null && !source.startsWith(anchor)) {
+                clearEditHistory();
+                anchor = null;
+            }
+            boolean suffixMode = anchor != null && !anchor.isEmpty();
+            String target = suffixMode ? source.substring(anchor.length()) : source;
+            if (target.isEmpty() || target.length() > Source.LIMIT) return false;
             // Never overwrite text if the user typed something else while translation was running.
-            if (!source.equals(readLine(ic, readEpoch.get(), revision))) return false;
+            if (!source.equals(readLine(ic, readEpoch.get(), revision, anchor))) return false;
+            // Remember the committed line only when the cursor is at the end of the
+            // line; a mid-line replacement leaves untracked text on both sides.
+            boolean lineEnd = atLineEnd(ic);
             ExtractedTextRequest req = new ExtractedTextRequest();
             req.hintMaxChars = 256;
             ExtractedText e = ic.getExtractedText(req, 0);
             if (e == null || e.selectionStart != e.selectionEnd || e.selectionStart < 0) return false;
             int end = e.startOffset + e.selectionEnd;
             if (end < source.length()) return false;
+            if (suffixMode && end - source.length() != historyStart) {
+                clearEditHistory();
+                resetDraft();
+                resumeDraft();
+                return false;
+            }
             ic.beginBatchEdit();
             try {
                 ic.finishComposingText();
-                if (!ic.setSelection(end - source.length(), end)) return false;
+                if (!ic.setSelection(end - target.length(), end)) return false;
                 CharSequence sel = ic.getSelectedText(0);
-                if (sel == null || !source.contentEquals(sel)) {
+                if (sel == null || !target.contentEquals(sel)) {
                     ic.setSelection(end, end);
                     return false;
                 }
-                String committed = Source.replace(source, translation);
-                if (!ic.commitText(committed, 1)) {
+                String replacement = Source.replace(target, translation);
+                if (!ic.commitText(replacement, 1)) {
                     ic.setSelection(end, end);
                     return false;
                 }
                 // Mark committed text as already processed so poll() does not re-translate it back.
                 connection = ic;
-                source = committed;
+                source = suffixMode ? anchor + replacement : replacement;
                 result = "";
+                requestText = "";
                 // Invalidate queued reads, delayed requests and in-flight replies from before
                 // the commit so the committed text is never replaced or re-translated.
                 readEpoch.incrementAndGet();
                 revision++;
-                original.setText(committed);
-                original.setVisibility(committed.isEmpty() ? View.GONE : View.VISIBLE);
+                if (lineEnd) {
+                    if (!suffixMode) historyStart = end - target.length();
+                    if (suffixMode) editor.commitSuffix(target, replacement);
+                    else editor.commitWhole(target, replacement);
+                    historyIn = editor.canUndo() ? ic : null;
+                } else {
+                    clearEditHistory();
+                }
+                refreshUndoButton();
+                original.setText(source);
+                original.setVisibility(source.isEmpty() ? View.GONE : View.VISIBLE);
                 preview.setText(translation);
                 return true;
             } finally {
@@ -1094,6 +1205,89 @@ public final class TranslateBar implements ServiceConnection {
             }
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private boolean atLineEnd(InputConnection ic) {
+        try {
+            CharSequence after = ic.getTextAfterCursor(1, 0);
+            return after != null && (after.length() == 0
+                || after.charAt(0) == '\n' || after.charAt(0) == '\r');
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Undoes the newest commit only after verifying the same cursor, line end and
+     * selected text that the commit would have written. Text typed after the anchor
+     * is preserved. Any mismatch leaves the editor untouched.
+     */
+    private void undoLastCommit() {
+        try {
+            if (!editor.canUndo()) {
+                refreshUndoButton();
+                return;
+            }
+            InputConnection ic = ime.getCurrentInputConnection();
+            if (ic == null || ic != connection || ic != historyIn
+                    || !allowed(ime.getCurrentInputEditorInfo())) {
+                refreshUndoButton();
+                return;
+            }
+            String anchor = editor.anchor();
+            if (anchor == null || anchor.isEmpty()) return;
+            String line = readLine(ic, readEpoch.get(), revision, anchor);
+            if (line == null) return; // selection in progress: keep the history
+            if (!line.startsWith(anchor)) {
+                clearEditHistory();
+                return;
+            }
+            if (!atLineEnd(ic)) return;
+            String restored = editor.undoLine(line);
+            if (restored == null) return;
+
+            ExtractedTextRequest req = new ExtractedTextRequest();
+            req.hintMaxChars = 256;
+            ExtractedText e = ic.getExtractedText(req, 0);
+            if (e == null || e.selectionStart != e.selectionEnd || e.selectionStart < 0) return;
+            int end = e.startOffset + e.selectionEnd;
+            if (end < line.length() || end - line.length() != historyStart) {
+                clearEditHistory();
+                resetDraft();
+                resumeDraft();
+                return;
+            }
+            ic.beginBatchEdit();
+            try {
+                ic.finishComposingText();
+                if (!ic.setSelection(end - line.length(), end)) return;
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel == null || !line.contentEquals(sel)) {
+                    ic.setSelection(end, end);
+                    return;
+                }
+                if (!ic.commitText(restored, 1)) {
+                    ic.setSelection(end, end);
+                    return;
+                }
+                editor.completeUndo();
+                historyIn = editor.hasAnchor() ? ic : null;
+                connection = ic;
+                source = restored;
+                result = "";
+                requestText = "";
+                readEpoch.incrementAndGet();
+                revision++;
+                refreshUndoButton();
+                original.setText(restored);
+                original.setVisibility(restored.isEmpty() ? View.GONE : View.VISIBLE);
+                preview.setText(ui("元に戻しました", "Undone"));
+            } finally {
+                ic.endBatchEdit();
+            }
+        } catch (Throwable ignored) {
+            preview.setText(ui("元に戻せません", "Cannot undo"));
         }
     }
 }
