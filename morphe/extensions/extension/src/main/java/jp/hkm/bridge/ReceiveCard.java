@@ -351,7 +351,7 @@ final class ReceiveCard {
         return loc[1];
     }
 
-    /** True while the received message is pinned against clipboard updates. */
+    /** True when the card should open automatically with the keyboard. */
     public boolean isPinned() {
         return pinned;
     }
@@ -741,8 +741,8 @@ final class ReceiveCard {
         pinBtn.setBackground(bg);
         pinBtn.setTextColor(pinned ? palette.bg : palette.accent);
         pinBtn.setContentDescription(pinned
-            ? ui("受信を固定中（タップで解除）", "Pinned (tap to unpin)", ja)
-            : ui("受信を固定（クリップボードの変化で切り替えない）", "Pin received message (stop clipboard updates)", ja));
+            ? ui("受信翻訳を自動表示中（タップで解除）", "Open with keyboard (tap to unpin)", ja)
+            : ui("キーボードを開くたびに受信翻訳を表示", "Pin to open Translate received with the keyboard", ja));
     }
 
     /** Plain, non-interactive, non-persisting TextView used for card content. */

@@ -86,11 +86,23 @@ public class TranslateBarImeTest {
     private static void checkPinSessionBoundary() throws Exception {
         Field pending = TranslateBar.class.getDeclaredField("pendingPin");
         pending.setAccessible(true);
-        pending.set(null, new TranslateBar.PinnedReceive(new Object(), new Object(), 7,
-            "chat", "Hello", "en", "ja", "こんにちは"));
-        assert pending.get(null) != null;
+        Field autoOpen = TranslateBar.class.getDeclaredField("autoOpenReceive");
+        autoOpen.setAccessible(true);
+        assert !autoOpen.getBoolean(null);
+        TranslateBar.setReceivePinned(true);
+        assert autoOpen.getBoolean(null) && pending.get(null) == null; // empty card
+        TranslateBar.PinnedReceive saved = new TranslateBar.PinnedReceive(new Object(), new Object(), 7,
+            "chat", "Hello", "en", "ja", "こんにちは");
+        pending.set(null, saved);
+        TranslateBar.hide(null);
+        assert autoOpen.getBoolean(null) && pending.get(null) == saved;
         TranslateBar.onFinishInput(null);
-        assert pending.get(null) == null;
+        assert autoOpen.getBoolean(null) && pending.get(null) == null; // new session, fresh card
+        pending.set(null, saved);
+        TranslateBar.setReceivePinned(false);
+        assert !autoOpen.getBoolean(null) && pending.get(null) == null;
+        TranslateBar.onFinishInput(null);
+        assert !autoOpen.getBoolean(null);
     }
 
     private static void checkPublicHookContract() throws Exception {

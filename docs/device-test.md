@@ -366,12 +366,15 @@ still usable in every supported field.
   HKM bar, tap Translate received. The card shows translation first, then the
   original, with source/target dropdowns in the header.
 - The card stays open while you type and while the bar translates a reply.
-- Pin it, then copy message B. The card must not change. Refresh must load B.
-  Unpin: a later clipboard copy updates the card again (Refresh is the explicit
-  way to load an already-copied message while pinned).
+- Pin it, hide the keyboard, copy B and reopen the keyboard. Translate received
+  opens automatically and shows B with automatic clipboard updates enabled.
+  Repeat with an empty clipboard and a new eligible input field. Protected
+  fields must not open the card. No clipboard listener runs while hidden.
+- Unpin, hide and reopen: the card stays closed. Repeat with Pin followed by
+  X or Close received; both must cancel automatic opening.
 - Collapse hides only the reading area, keeping the header and actions and the
-  message state; Expand restores it. Pin/collapse are per open card, not saved
-  preferences.
+  message state; Expand restores it. Collapse is per card. Pin lasts for the
+  keyboard process only, not across a force-stop.
 - Close with X, with Close received, and by switching fields. The card must
   never write to or clear the clipboard. Opening a card reads the clipboard
   once even when automatic updates are off (see RCV-3).

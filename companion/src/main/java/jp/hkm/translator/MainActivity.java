@@ -873,8 +873,8 @@ public final class MainActivity extends Activity {
 
         autoClipboardSwitch = addSwitchRow(parent, 16,
             ui("受信カードをクリップボードに追従", "Refresh the received card from the clipboard"),
-            ui("受信カードを開いていて、ピン留めしていないときに、クリップボードの変更へ合わせて訳を更新します。カードを閉じると監視をやめます。",
-                "While the received card is open and not pinned, refresh its translation when the clipboard changes. Monitoring stops when the card closes."),
+            ui("固定中も含め、受信カードを開いている間はコピーに合わせて訳を更新します。カードを閉じると監視をやめます。",
+                "Refresh the open card when the clipboard changes, even when pinned. Monitoring stops when the card closes."),
             HkmPrefs.autoClipboard(this),
             (button, checked) -> {
                 if (!syncingPrefs) HkmPrefs.setAutoClipboard(this, checked);
