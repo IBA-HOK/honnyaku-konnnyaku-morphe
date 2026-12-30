@@ -104,6 +104,19 @@ public class ModelsQueryTest {
             assert sha.equals(context.prefs.getString("installed_sha", ""));
             assert context.dm.removed.contains(7L);
             assert !staging.isFile();
+
+            // A failed update must not take an already verified model with it.
+            Files.writeString(staging.toPath(), "damaged replacement");
+            context.prefs.values.put("phase", "downloading");
+            context.prefs.values.put("download_id", 8L);
+            context.prefs.values.put("sha256", sha);
+            context.prefs.values.put("size", staging.length());
+            assert !Models.deleteInstalled(context) : "refuse deletion during an update";
+            assert !Models.handlePending(context);
+            assert sha.equals(Models.sha256(installed));
+            assert Models.deleteInstalled(context);
+            assert !installed.exists();
+            assert context.prefs.getString("installed_sha", null) == null;
         } finally {
             deleteTree(root);
         }

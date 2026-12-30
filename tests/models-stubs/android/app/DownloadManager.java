@@ -37,6 +37,8 @@ public class DownloadManager {
 
     public static class Request {
         public static final int VISIBILITY_VISIBLE_NOTIFY_COMPLETED = 1;
+        public static final int NETWORK_MOBILE = 1;
+        public static final int NETWORK_WIFI = 2;
 
         public Request(Uri uri) {}
 
@@ -61,6 +63,10 @@ public class DownloadManager {
         }
 
         public Request setAllowedOverRoaming(boolean allow) {
+            return this;
+        }
+
+        public Request setAllowedNetworkTypes(int allowedNetworkTypes) {
             return this;
         }
 

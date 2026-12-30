@@ -15,6 +15,7 @@ javac -encoding UTF-8 -d "$out" \
   tests/models-stubs/android/os/UserManager.java \
   tests/models-stubs/org/json/JSONArray.java \
   tests/models-stubs/org/json/JSONObject.java \
+  tests/models-stubs/jp/hkm/translator/HkmPrefs.java \
   tests/models-stubs/jp/hkm/translator/ModelInstallJobService.java \
   companion/src/main/java/jp/hkm/translator/ModelCandidateSelector.java \
   companion/src/main/java/jp/hkm/translator/Models.java

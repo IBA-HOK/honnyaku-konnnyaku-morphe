@@ -45,7 +45,9 @@ import java.util.regex.Pattern;
  * the completion broadcast is missed.
  *
  * <p>Public entry points are {@link #installed(Context)}, {@link #start(Context)},
- * {@link #retry(Context)}, {@link #kick(Context)} and {@link #status(Context)}.
+ * {@link #retry(Context)}, {@link #reinstall(Context)},
+ * {@link #checkForUpdate(Context, UpdateCheckCallback)}, {@link #kick(Context)},
+ * {@link #status(Context)} and {@link #deleteInstalled(Context)}.
  *
  * <p>Network access is limited to the fixed GitHub releases API and HTTPS asset
  * URLs. Typed text never enters this class, and the download is not trusted until
@@ -132,7 +134,9 @@ public final class Models {
                 && prerelease == other.prerelease && installed == other.installed
                 && java.util.Objects.equals(error, other.error)
                 && java.util.Objects.equals(tag, other.tag)
-                && java.util.Objects.equals(asset, other.asset);
+                && java.util.Objects.equals(asset, other.asset)
+                && java.util.Objects.equals(sha256, other.sha256)
+                && java.util.Objects.equals(licenseUrl, other.licenseUrl);
         }
     }
 
@@ -159,6 +163,87 @@ public final class Models {
     public static void retry(Context context) {
         final Context app = context.getApplicationContext();
         IO.execute(() -> begin(app, true));
+    }
+
+    /**
+     * Downloads the latest release again and replaces the installed model only
+     * after the new file passes size and SHA-256 verification. The old model
+     * stays in place while the transfer runs and if verification fails.
+     */
+    public static void reinstall(Context context) {
+        final Context app = context.getApplicationContext();
+        IO.execute(() -> begin(app, true));
+    }
+
+    /**
+     * Result of looking up the latest release without downloading it. The
+     * callback is invoked on the model worker thread, not the main thread.
+     */
+    public interface UpdateCheckCallback {
+        void onUpdateCheck(UpdateCheck result);
+    }
+
+    /** Immutable comparison of the installed model with the latest release. */
+    public static final class UpdateCheck {
+        public final boolean installed;
+        public final boolean updateAvailable;
+        public final String tag;
+        public final String asset;
+        public final String sha256;
+        public final long size;
+        public final boolean prerelease;
+        public final String error;
+
+        private UpdateCheck(boolean installed, boolean updateAvailable, String tag,
+                            String asset, String sha256, long size, boolean prerelease,
+                            String error) {
+            this.installed = installed;
+            this.updateAvailable = updateAvailable;
+            this.tag = tag == null ? "" : tag;
+            this.asset = asset == null ? "" : asset;
+            this.sha256 = sha256 == null ? "" : sha256;
+            this.size = size;
+            this.prerelease = prerelease;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Looks up the newest release with a verified {@code .p3q}/{@code .sha256}
+     * pair and compares it with the installed model. Nothing is downloaded or
+     * modified. The callback runs on a background thread.
+     */
+    public static void checkForUpdate(Context context, UpdateCheckCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        final Context app = context.getApplicationContext();
+        IO.execute(() -> {
+            if (!isUserUnlocked(app)) {
+                callback.onUpdateCheck(new UpdateCheck(false, false, "", "", "", -1L,
+                    false, "端末のロックを解除してください。"));
+                return;
+            }
+            try {
+                SharedPreferences sp = prefs(app);
+                boolean installed = installed(app).isFile();
+                if (isActive(sp) || PHASE_DISCOVERING.equals(sp.getString(K_PHASE, ""))) {
+                    callback.onUpdateCheck(new UpdateCheck(installed, false, "", "", "", -1L,
+                        false, "ダウンロードまたは確認の実行中です。"));
+                    return;
+                }
+                Candidate candidate = discover();
+                String currentSha = sp.getString(K_INSTALLED_SHA, "");
+                boolean current = installed
+                    && candidate.sha256.equalsIgnoreCase(currentSha);
+                callback.onUpdateCheck(new UpdateCheck(installed, !current, candidate.tag,
+                    candidate.asset, candidate.sha256, candidate.size, candidate.prerelease,
+                    null));
+            } catch (Exception e) {
+                callback.onUpdateCheck(new UpdateCheck(installed(app).isFile(), false, "", "",
+                    "", -1L, false, "更新の確認に失敗しました: " + describe(e)));
+            }
+        });
     }
 
     /**
@@ -246,6 +331,45 @@ public final class Models {
                 sp.getString(K_INSTALLED_SHA, ""), false, license, true);
         }
         return new Status(State.IDLE, 0, 0, size, null, tag, asset, sha, pre, license, false);
+    }
+
+    /**
+     * Deletes the installed model and its bookkeeping. Returns false when a
+     * download, discovery or install is in progress, when storage is locked, or
+     * when the model file cannot be removed.
+     *
+     * <p>This only removes the file. A native engine that already opened it keeps
+     * its in-memory copy until that engine is closed (normally when the keyboard
+     * process exits); the next translation that needs to open the model fails
+     * until it is downloaded again. Deletion never interrupts an active install,
+     * so a failed update can never discard the working old model.
+     */
+    public static boolean deleteInstalled(Context context) {
+        if (!isUserUnlocked(context)) {
+            return false;
+        }
+        final Context app = context.getApplicationContext();
+        synchronized (LOCK) {
+            SharedPreferences sp = prefs(app);
+            if (DISCOVERING.get() || isActive(sp)
+                || PHASE_DISCOVERING.equals(sp.getString(K_PHASE, ""))) {
+                return false;
+            }
+            File dest = installed(app);
+            if (dest.exists() && !dest.delete()) {
+                return false;
+            }
+            deleteQuietly(stagingFile(app));
+            deleteQuietly(new File(app.getFilesDir(), TEMP_FILE));
+            sp.edit()
+                .putString(K_PHASE, PHASE_IDLE)
+                .remove(K_ERROR).remove(K_ID).remove(K_SHA).remove(K_TAG)
+                .remove(K_ASSET).remove(K_SIZE).remove(K_PRERELEASE)
+                .remove(K_INSTALLED_SHA).remove(K_INSTALLED_TAG)
+                .remove(K_INSTALLED_ASSET)
+                .commit();
+            return true;
+        }
     }
 
     static boolean isCurrentDownload(Context context, long id) {
@@ -336,6 +460,16 @@ public final class Models {
         try {
             Candidate candidate = discover();
             File dest = installed(app);
+            SharedPreferences latest = prefs(app);
+            // "Check for updates" should be cheap when the verified file is
+            // already current: same content hash and size means there is nothing
+            // to replace. A forced reinstall goes through the full verified path.
+            if (!force && dest.isFile() && candidate.size == dest.length()
+                && candidate.sha256.equalsIgnoreCase(
+                    latest.getString(K_INSTALLED_SHA, ""))) {
+                markInstalled(latest, candidate.sha256, candidate.tag, candidate.asset);
+                return;
+            }
             File staging = stagingFile(app);
             if (staging == null) {
                 throw new IOException("外部ストレージが利用できません。");
@@ -351,8 +485,12 @@ public final class Models {
             request.setMimeType("application/octet-stream");
             request.setNotificationVisibility(
                 DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setAllowedOverMetered(true);
             request.setAllowedOverRoaming(false);
+            if (HkmPrefs.wifiOnly(app)) {
+                request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI);
+            } else {
+                request.setAllowedOverMetered(true);
+            }
             request.setDestinationInExternalFilesDir(
                 app, Environment.DIRECTORY_DOWNLOADS, STAGING_FILE);
             DownloadManager dm = (DownloadManager) app.getSystemService(Context.DOWNLOAD_SERVICE);
