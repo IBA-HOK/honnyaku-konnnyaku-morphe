@@ -27,6 +27,18 @@ final class Source {
         return s;
     }
 
+    // Empty means the line was cleared. Null pauses a draft without forgetting
+    // its undo history when a long suffix or an incomplete read hides the prefix.
+    static String draftLine(CharSequence before, String anchor) {
+        if (before == null) return null;
+        String text = before.toString();
+        String line = text.substring(1 + Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r')));
+        int prefix = anchor != null && line.startsWith(anchor) ? anchor.length() : 0;
+        if (line.length() > LIMIT + prefix) return null;
+        if (line.trim().isEmpty()) return "";
+        return Character.isLowSurrogate(line.charAt(0)) ? null : line;
+    }
+
     static String replace(String line, String result) {
         String text = line.trim();
         int start = line.indexOf(text);

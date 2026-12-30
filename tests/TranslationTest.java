@@ -72,6 +72,11 @@ public class TranslationTest {
         assert draft.canUndo();
         assert draft.suffix("Hello").isEmpty();
         assert draft.suffix("Hello world").equals(" world");
+        assert Source.draftLine("Hello" + "x".repeat(97), draft.anchor()) == null;
+        assert Source.draftLine("Hello" + "x".repeat(96), draft.anchor()) != null;
+        assert Source.draftLine("Hello\n", draft.anchor()).isEmpty();
+        assert Source.draftLine(null, draft.anchor()) == null;
+        assert Source.draftLine("updated", draft.anchor()).equals("updated");
         assert draft.suffix("hello") == null; // committed prefix was edited
 
         // Undo previews preserve text typed after the committed anchor.

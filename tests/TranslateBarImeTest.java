@@ -27,6 +27,14 @@ public class TranslateBarImeTest {
         checkReadStaleness();
         checkRestartPreservation();
         checkPublicHookContract();
+        assert BarView.heightDp(false, false) == BarView.heightDp(false, true);
+        assert BarView.heightDp(false, false) < BarView.heightDp(true, true);
+        assert BarView.heightDp(true, true) < BarView.heightDp(true, false);
+        assert BarView.widthScale(340) == 1f;
+        assert BarView.widthScale(240) * 302 <= 241;
+        assert TranslateBar.includeOverlay(150, 24) == 24;
+        assert TranslateBar.includeOverlay(150, -1) == 150;
+        assert TranslateBar.includeOverlay(150, 160) == 150;
         System.out.println("TranslateBar IME regression tests passed");
     }
 

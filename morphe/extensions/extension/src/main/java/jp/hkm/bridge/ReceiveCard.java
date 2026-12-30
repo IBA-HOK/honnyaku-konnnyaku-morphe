@@ -1,6 +1,7 @@
 package jp.hkm.bridge;
 
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -16,13 +17,19 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.ToggleButton;
+import jp.hkm.translator.HkmPalette;
 import jp.hkm.translator.LanguageSettings;
 
 /**
  * Non-focusable card displayed directly above the HKM IME bar.
  *
  * <p>A slim header row holds the source dropdown on the left and the target
- * dropdown on the right. The main bar below handles normal outgoing translation.
+ * dropdown on the right. Below it, an accessible action row can pin the current
+ * message, collapse or re-expand the reading area, refresh from the owner's
+ * source, and reuse the received pair as the reply target. The card measures its
+ * own header, action row and visible body instead of using a fixed height. The
+ * main bar below handles normal outgoing translation.
  *
  * <p>The card is a non-focusable {@link PopupWindow}, so the editor keeps focus
  * and its input connection. The original and translation are plain
@@ -32,14 +39,6 @@ import jp.hkm.translator.LanguageSettings;
 final class ReceiveCard {
     private static final String TAG = "HkmReceiveCard";
 
-    // Palette copied from TranslateBar so both overlays stay visually identical.
-    private static final int COLOR_BAR = 0xff172534;
-    private static final int COLOR_TEXT = 0xffffffff;
-    private static final int COLOR_MUTED = 0xffb9c9df;
-    private static final int COLOR_ACCENT = 0xff85ebdb;
-    private static final int COLOR_ACCENT_DARK = 0xff2f7d78;
-    private static final int COLOR_DISABLED_BG = 0xff596273;
-
     private static final int MIN_CARD_HEIGHT_DP = 96;
     private static final int MAX_CARD_HEIGHT_DP = 300;
     private static final int TOP_GAP_DP = 8;
@@ -48,15 +47,24 @@ final class ReceiveCard {
     private final View anchor;
     private final View.OnClickListener pickSource, pickTarget;
     private final Runnable closed;
+    private final HkmPalette palette;
     private Runnable geometryListener;
+    private Runnable pinChangedAction;
+    private Runnable refreshAction;
+    private Runnable usePairAction;
 
     private final PopupWindow popup;
     private final LinearLayout root;
     private final LinearLayout header;
+    private final LinearLayout actionsRow;
     private final TextView sourceBtn, targetBtn;
     private final LinearLayout body;
     private final ScrollView scroll;
     private final TextView closeBtn;
+    private final ToggleButton pinBtn;
+    private final TextView collapseBtn;
+    private final TextView refreshBtn;
+    private final TextView usePairBtn;
     private final TextView translationCaption;
     private final TextView translationView;
     private final TextView originalCaption;
@@ -64,6 +72,8 @@ final class ReceiveCard {
 
     private boolean visible;
     private boolean closeNotified;
+    private boolean pinned;
+    private boolean collapsed;
     private int generation;
     private boolean layoutKnown;
     private int layoutX;
@@ -96,10 +106,11 @@ final class ReceiveCard {
         this.pickTarget = pickTarget;
         this.closed = closed;
         final boolean ja = LanguageSettings.isJaUi(ime);
+        palette = HkmPalette.of(ime);
 
         root = new LinearLayout(ime);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(COLOR_BAR);
+        root.setBackgroundColor(palette.bg);
         root.setPadding(dp(12), dp(4), dp(12), dp(8));
         root.setSaveEnabled(false);
         root.setFocusable(false);
@@ -111,21 +122,25 @@ final class ReceiveCard {
 
         sourceBtn = dropdownButton(ui("翻訳元の言語を変更", "Change source language", ja), pickSource);
         sourceBtn.setText(ui("元: ▾", "Src: ▾", ja));
-        header.addView(sourceBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
+        header.addView(sourceBtn, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView arrow = new TextView(ime);
         arrow.setText("→");
         arrow.setTextSize(11);
-        arrow.setTextColor(COLOR_MUTED);
+        arrow.setTextColor(palette.muted);
         arrow.setGravity(Gravity.CENTER);
+        arrow.setMinHeight(dp(26));
         arrow.setSaveEnabled(false);
         arrow.setFocusable(false);
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(26)));
+        header.addView(arrow, new LinearLayout.LayoutParams(
+            dp(20), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         targetBtn = dropdownButton(ui("翻訳先の言語を変更", "Change target language", ja), pickTarget);
         targetBtn.setText(ui("先: ▾", "Tgt: ▾", ja));
-        header.addView(targetBtn, new LinearLayout.LayoutParams(0, dp(26), 1f));
+        header.addView(targetBtn, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView gap = new TextView(ime);
         gap.setFocusable(false);
@@ -135,25 +150,27 @@ final class ReceiveCard {
         closeBtn.setText("×");
         closeBtn.setTextSize(16);
         closeBtn.setGravity(Gravity.CENTER);
-        closeBtn.setTextColor(stateColors(COLOR_ACCENT, COLOR_MUTED));
+        closeBtn.setTextColor(stateColors(palette.accent, palette.muted));
         closeBtn.setContentDescription(ui("閉じる", "Close", ja));
         closeBtn.setSaveEnabled(false);
         closeBtn.setFocusable(false);
         closeBtn.setFocusableInTouchMode(false);
         closeBtn.setClickable(true);
         closeBtn.setMinWidth(0);
-        closeBtn.setMinHeight(0);
+        closeBtn.setMinHeight(dp(26));
         closeBtn.setPadding(0, 0, 0, 0);
         GradientDrawable closeBackground = new GradientDrawable();
         closeBackground.setCornerRadius(dp(14));
-        closeBackground.setColor(stateColors(COLOR_DISABLED_BG, 0x00000000));
+        closeBackground.setColor(stateColors(withAlpha(palette.accent, 0x33),
+            Color.TRANSPARENT));
         closeBtn.setBackground(closeBackground);
         closeBtn.setOnClickListener(v -> dismiss());
-        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(28), dp(26)));
+        header.addView(closeBtn, new LinearLayout.LayoutParams(
+            dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         translationCaption = plainText();
         translationCaption.setTextSize(11);
-        translationCaption.setTextColor(COLOR_MUTED);
+        translationCaption.setTextColor(palette.muted);
         translationCaption.setGravity(Gravity.START);
         translationCaption.setSingleLine(true);
         translationCaption.setEllipsize(TextUtils.TruncateAt.END);
@@ -164,11 +181,11 @@ final class ReceiveCard {
 
         translationView = contentText();
         translationView.setTextSize(16);
-        translationView.setTextColor(COLOR_ACCENT);
+        translationView.setTextColor(palette.accent);
 
         originalCaption = plainText();
         originalCaption.setTextSize(10);
-        originalCaption.setTextColor(COLOR_MUTED);
+        originalCaption.setTextColor(palette.muted);
         originalCaption.setGravity(Gravity.START);
         originalCaption.setSingleLine(true);
         originalCaption.setEllipsize(TextUtils.TruncateAt.END);
@@ -179,7 +196,7 @@ final class ReceiveCard {
 
         originalView = contentText();
         originalView.setTextSize(12);
-        originalView.setTextColor(COLOR_MUTED);
+        originalView.setTextColor(palette.muted);
 
         body = new LinearLayout(ime);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -200,7 +217,52 @@ final class ReceiveCard {
         scroll.addView(body, new ScrollView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        actionsRow = new LinearLayout(ime);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        actionsRow.setPadding(dp(2), dp(4), dp(2), 0);
+        actionsRow.setSaveEnabled(false);
+        actionsRow.setFocusable(false);
+        actionsRow.setFocusableInTouchMode(false);
+
+        pinBtn = new ToggleButton(ime);
+        pinBtn.setSaveEnabled(false);
+        pinBtn.setFocusable(false);
+        pinBtn.setFocusableInTouchMode(false);
+        pinBtn.setClickable(true);
+        pinBtn.setSingleLine(true);
+        pinBtn.setEllipsize(TextUtils.TruncateAt.END);
+        pinBtn.setAllCaps(false);
+        pinBtn.setTextSize(11);
+        pinBtn.setGravity(Gravity.CENTER);
+        pinBtn.setMinWidth(0);
+        pinBtn.setMinHeight(dp(30));
+        pinBtn.setPadding(dp(2), 0, dp(2), 0);
+        pinBtn.setButtonDrawable(null);
+        pinBtn.setTextColor(checkedColors());
+        pinBtn.setBackground(roundedStates(true));
+        pinBtn.setOnCheckedChangeListener((buttonView, checked) -> {
+            if (pinned == checked) return;
+            pinned = checked;
+            runAction(pinChangedAction);
+        });
+        actionsRow.addView(pinBtn, actionParams());
+
+        collapseBtn = actionButton();
+        collapseBtn.setOnClickListener(v -> toggleCollapse());
+        actionsRow.addView(collapseBtn, actionParams());
+
+        refreshBtn = actionButton();
+        refreshBtn.setOnClickListener(v -> runAction(refreshAction));
+        actionsRow.addView(refreshBtn, actionParams());
+
+        usePairBtn = actionButton();
+        usePairBtn.setOnClickListener(v -> runAction(usePairAction));
+        actionsRow.addView(usePairBtn, actionParams());
+
         root.addView(header, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(actionsRow, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -215,7 +277,8 @@ final class ReceiveCard {
         }
         popup.setClippingEnabled(false);
         popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
-        popup.setBackgroundDrawable(new ColorDrawable(COLOR_BAR));
+        popup.setBackgroundDrawable(new ColorDrawable(palette.bg));
+        labels(ja);
 
     }
 
@@ -273,6 +336,21 @@ final class ReceiveCard {
     }
 
     /**
+     * Registers the card's optional actions. The owner keeps the clipboard
+     * listener and decides what pinning means; the card only reports its state.
+     */
+    public void setActions(Runnable pinChanged, Runnable refresh, Runnable usePair) {
+        pinChangedAction = pinChanged;
+        refreshAction = refresh;
+        usePairAction = usePair;
+    }
+
+    /** True while the received message is pinned against clipboard updates. */
+    public boolean isPinned() {
+        return pinned;
+    }
+
+    /**
      * Updates the two dropdown labels in the card header.
      */
     public void setLanguages(String sourceLabel, String targetLabel) {
@@ -283,6 +361,8 @@ final class ReceiveCard {
         targetBtn.setText(ui("先:", "Tgt:", ja) + to + " ▾");
         sourceBtn.setContentDescription(ui("翻訳元の言語を変更", "Change source language", ja) + ": " + from);
         targetBtn.setContentDescription(ui("翻訳先の言語を変更", "Change target language", ja) + ": " + to);
+        labels(ja);
+        resizeToContent();
     }
 
     /**
@@ -300,7 +380,7 @@ final class ReceiveCard {
                 ? ui("訳文", "Translation", ja) : ui("状態", "Status", ja);
             translationCaption.setText(translationLabel);
             translationView.setText(safeTranslation);
-            translationView.setTextColor(success ? COLOR_ACCENT : COLOR_MUTED);
+            translationView.setTextColor(success ? palette.accent : palette.muted);
             translationView.setContentDescription(translationLabel + ": " + safeTranslation);
 
             final String originalLabel = ui("原文", "Original", ja);
@@ -317,10 +397,11 @@ final class ReceiveCard {
     private TextView dropdownButton(String description, View.OnClickListener listener) {
         TextView b = new TextView(ime);
         b.setTextSize(12);
-        b.setTextColor(COLOR_ACCENT);
+        b.setTextColor(palette.accent);
         b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         b.setSingleLine(true);
         b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setMinHeight(dp(26));
         b.setSaveEnabled(false);
         b.setFocusable(false);
         b.setFocusableInTouchMode(false);
@@ -329,8 +410,8 @@ final class ReceiveCard {
         b.setContentDescription(description);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(6));
-        bg.setStroke(dp(1), COLOR_ACCENT_DARK);
-        bg.setColor(COLOR_BAR);
+        bg.setStroke(dp(1), withAlpha(palette.accent, 0x99));
+        bg.setColor(palette.surface);
         b.setBackground(bg);
         if (listener != null) b.setOnClickListener(listener);
         return b;
@@ -446,7 +527,10 @@ final class ReceiveCard {
             layoutWidth - root.getPaddingLeft() - root.getPaddingRight());
         final int desiredHeight = measureDesiredHeight(contentWidth)
             + root.getPaddingTop() + root.getPaddingBottom();
-        return Math.min(layoutMaxHeight, Math.max(desiredHeight, dp(MIN_CARD_HEIGHT_DP)));
+        // A collapsed card only shows the header and actions, so its natural
+        // height may be below the minimum used for the expanded reading area.
+        final int minimum = collapsed ? 0 : dp(MIN_CARD_HEIGHT_DP);
+        return Math.min(layoutMaxHeight, Math.max(desiredHeight, minimum));
     }
 
     private void updateWindow(int cardHeight) {
@@ -502,20 +586,126 @@ final class ReceiveCard {
             contentWidth, View.MeasureSpec.EXACTLY);
         final int heightSpec = View.MeasureSpec.makeMeasureSpec(
             0, View.MeasureSpec.UNSPECIFIED);
-        header.measure(widthSpec, heightSpec);
-        body.measure(widthSpec, heightSpec);
-        return header.getMeasuredHeight() + body.getMeasuredHeight();
+        int height = 0;
+        if (header.getVisibility() != View.GONE) {
+            header.measure(widthSpec, heightSpec);
+            height += header.getMeasuredHeight();
+        }
+        if (actionsRow.getVisibility() != View.GONE) {
+            actionsRow.measure(widthSpec, heightSpec);
+            height += actionsRow.getMeasuredHeight();
+        }
+        if (!collapsed && scroll.getVisibility() != View.GONE) {
+            body.measure(widthSpec, heightSpec);
+            height += body.getMeasuredHeight()
+                + scroll.getPaddingTop() + scroll.getPaddingBottom();
+        }
+        return height;
     }
 
     private TextView contentText() {
         TextView v = plainText();
-        v.setTextColor(COLOR_TEXT);
+        v.setTextColor(palette.text);
         v.setGravity(Gravity.START | Gravity.TOP);
         v.setSingleLine(false);
         v.setEllipsize(null);
         v.setHorizontallyScrolling(false);
         v.setPadding(0, dp(2), 0, 0);
         return v;
+    }
+
+    /**
+     * Hides the reading area without relaxing pin state or dropping content;
+     * the header and action row stay available so the card can be expanded.
+     */
+    private void toggleCollapse() {
+        collapsed = !collapsed;
+        scroll.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        labels(LanguageSettings.isJaUi(ime));
+        resizeToContent();
+    }
+
+    /** Applies current language labels and accessibility state to card controls. */
+    private void labels(boolean ja) {
+        closeBtn.setContentDescription(ui("閉じる", "Close", ja));
+
+        pinBtn.setTextOn(ui("固定中", "Pinned", ja));
+        pinBtn.setTextOff(ui("固定", "Pin", ja));
+        pinBtn.setContentDescription(ui("受信内容を固定", "Pin received message", ja));
+
+        collapseBtn.setText(collapsed
+            ? ui("ひらく", "Expand", ja) : ui("たたむ", "Collapse", ja));
+        collapseBtn.setContentDescription(collapsed
+            ? ui("カードを展開", "Expand card", ja)
+            : ui("カードを折りたたむ", "Collapse card", ja));
+
+        refreshBtn.setText(ui("更新", "Refresh", ja));
+        refreshBtn.setContentDescription(
+            ui("クリップボードから再読み込み", "Refresh from clipboard", ja));
+
+        usePairBtn.setText(ui("返信先", "Reply", ja));
+        usePairBtn.setContentDescription(ui(
+            "受信した原文を返信の訳先に使う",
+            "Use received source as reply target", ja));
+    }
+
+    private TextView actionButton() {
+        TextView b = plainText();
+        b.setTextSize(11);
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setAllCaps(false);
+        b.setClickable(true);
+        b.setMinWidth(0);
+        b.setMinHeight(dp(30));
+        b.setPadding(dp(2), 0, dp(2), 0);
+        b.setTextColor(stateColors(palette.accent, palette.text));
+        b.setBackground(roundedStates(false));
+        return b;
+    }
+
+    private LinearLayout.LayoutParams actionParams() {
+        return new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    /** Rounded action background; pinned/checked state uses the same accent wash. */
+    private GradientDrawable roundedStates(boolean checkable) {
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        final int active = withAlpha(palette.accent, 0x33);
+        if (checkable) {
+            bg.setColor(new ColorStateList(
+                new int[][] {
+                    new int[] { android.R.attr.state_checked },
+                    new int[] { android.R.attr.state_pressed },
+                    new int[0]
+                },
+                new int[] { active, active, Color.TRANSPARENT }));
+        } else {
+            bg.setColor(stateColors(active, Color.TRANSPARENT));
+        }
+        return bg;
+    }
+
+    private ColorStateList checkedColors() {
+        return new ColorStateList(
+            new int[][] {
+                new int[] { android.R.attr.state_checked },
+                new int[] { android.R.attr.state_pressed },
+                new int[0]
+            },
+            new int[] { palette.accent, palette.accent, palette.text });
+    }
+
+    private void runAction(Runnable action) {
+        if (action == null) return;
+        try {
+            action.run();
+        } catch (Throwable t) {
+            Log.w(TAG, "card action failed", t);
+        }
     }
 
     /** Plain, non-interactive, non-persisting TextView used for card content. */
@@ -547,6 +737,10 @@ final class ReceiveCard {
                 new int[0]
             },
             new int[] { pressed, normal });
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
     private static String ui(String ja, String en, boolean jaUi) {

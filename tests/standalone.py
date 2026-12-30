@@ -51,9 +51,11 @@ with ZipFile(patched) as apk:
     assert hashlib.sha256(apk.read(lib)).digest() == hashlib.sha256(built.read_bytes()).digest(), (
         'Packaged ARM64 engine differs from the library built from pinned source')
     expected = {'jp/hkm/translator/' + name for name in (
-        'MainActivity', 'TranslationService', 'TranslationLaneState',
+        'MainActivity', 'TranslationService', 'TranslationLaneState', 'ProtectedText', 'HkmPrefs', 'HkmPalette',
         'ModelDownloadReceiver', 'ModelInstallJobService', 'Engine')}
-    expected.update(['dev/plamo3nano/Plamo3Native', 'jp/hkm/bridge/TranslateBar', 'jp/hkm/bridge/EditorDraft'])
+    expected.add('dev/plamo3nano/Plamo3Native')
+    expected.update('jp/hkm/bridge/' + name for name in (
+        'TranslateBar', 'EditorDraft', 'BarView', 'DraftPanel', 'ReceiveCard'))
     for name in apk.namelist():
         if re.fullmatch(r'classes\d*\.dex', name):
             dex = apk.read(name)
