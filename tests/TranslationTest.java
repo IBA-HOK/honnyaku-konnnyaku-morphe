@@ -243,6 +243,11 @@ public class TranslationTest {
         assert java.util.Arrays.equals(Languages.receivePair("fr", "de", Locale.JAPAN), new String[]{"de", "fr"});
         assert java.util.Arrays.equals(Languages.receivePair("en", "en", Locale.JAPAN), new String[]{"auto", "en"});
         assert java.util.Arrays.equals(Languages.receivePair("xx", null, Locale.FRANCE), new String[]{"en", "fr"});
+        assert java.util.Arrays.equals(Languages.replyPair("en", "ja", "en", Locale.JAPAN), new String[]{"ja", "en"});
+        assert java.util.Arrays.equals(Languages.replyPair("auto", "ja", "en", Locale.JAPAN), new String[]{"ja", "en"});
+        String[] autoSame = Languages.replyPair("auto", "en", "en", Locale.US);
+        assert Languages.isSource(autoSame[0]) && !Languages.AUTO.equals(autoSame[0]);
+        assert Languages.isTarget(autoSame[1]) && !autoSame[0].equals(autoSame[1]);
     }
 
     private static void checkSelectionMapping() {

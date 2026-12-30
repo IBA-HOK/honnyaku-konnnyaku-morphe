@@ -52,6 +52,7 @@ final class ReceiveCard {
     private Runnable pinChangedAction;
     private Runnable refreshAction;
     private Runnable usePairAction;
+    private Runnable preAction;
 
     private final PopupWindow popup;
     private final LinearLayout root;
@@ -61,7 +62,7 @@ final class ReceiveCard {
     private final LinearLayout body;
     private final ScrollView scroll;
     private final TextView closeBtn;
-    private final ToggleButton pinBtn;
+    private final TextView pinBtn;
     private final TextView collapseBtn;
     private final TextView refreshBtn;
     private final TextView usePairBtn;
@@ -225,26 +226,17 @@ final class ReceiveCard {
         actionsRow.setFocusable(false);
         actionsRow.setFocusableInTouchMode(false);
 
-        pinBtn = new ToggleButton(ime);
-        pinBtn.setSaveEnabled(false);
-        pinBtn.setFocusable(false);
-        pinBtn.setFocusableInTouchMode(false);
-        pinBtn.setClickable(true);
-        pinBtn.setSingleLine(true);
-        pinBtn.setEllipsize(TextUtils.TruncateAt.END);
-        pinBtn.setAllCaps(false);
-        pinBtn.setTextSize(11);
-        pinBtn.setGravity(Gravity.CENTER);
-        pinBtn.setMinWidth(0);
-        pinBtn.setMinHeight(dp(30));
-        pinBtn.setPadding(dp(2), 0, dp(2), 0);
-        pinBtn.setButtonDrawable(null);
-        pinBtn.setTextColor(checkedColors());
-        pinBtn.setBackground(roundedStates(true));
-        pinBtn.setOnCheckedChangeListener((buttonView, checked) -> {
-            if (pinned == checked) return;
-            pinned = checked;
-            runAction(pinChangedAction);
+        pinBtn = actionButton();
+        pinBtn.setOnClickListener(v -> {
+            pre();
+            pinned = !pinned;
+            applyPinStyle();
+            try {
+                if (pinChangedAction != null) pinChangedAction.run();
+            } catch (Throwable t) {
+                Log.w(TAG, "pin action failed", t);
+                actionErrorToast();
+            }
         });
         actionsRow.addView(pinBtn, actionParams());
 
@@ -262,10 +254,10 @@ final class ReceiveCard {
 
         root.addView(header, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(actionsRow, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(actionsRow, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         popup = new PopupWindow(root, ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT, false);
@@ -276,8 +268,9 @@ final class ReceiveCard {
             popup.setTouchModal(false);
         }
         popup.setClippingEnabled(false);
-        popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+        popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         popup.setBackgroundDrawable(new ColorDrawable(palette.bg));
+        applyPinStyle();
         labels(ja);
 
     }
@@ -343,6 +336,19 @@ final class ReceiveCard {
         pinChangedAction = pinChanged;
         refreshAction = refresh;
         usePairAction = usePair;
+    }
+
+    /** Runs before card action buttons (not dropdowns) so open menus can close. */
+    void setPreAction(Runnable before) {
+        this.preAction = before;
+    }
+
+    /** Top edge of the bottom action row in screen coordinates, 0 when unknown. */
+    int actionsTopOnScreen() {
+        if (actionsRow.getWidth() <= 0 && actionsRow.getHeight() <= 0) return 0;
+        int[] loc = new int[2];
+        actionsRow.getLocationOnScreen(loc);
+        return loc[1];
     }
 
     /** True while the received message is pinned against clipboard updates. */
@@ -619,6 +625,7 @@ final class ReceiveCard {
      * the header and action row stay available so the card can be expanded.
      */
     private void toggleCollapse() {
+        pre();
         collapsed = !collapsed;
         scroll.setVisibility(collapsed ? View.GONE : View.VISIBLE);
         labels(LanguageSettings.isJaUi(ime));
@@ -629,10 +636,7 @@ final class ReceiveCard {
     private void labels(boolean ja) {
         closeBtn.setContentDescription(ui("閉じる", "Close", ja));
 
-        pinBtn.setTextOn(ui("固定中", "Pinned", ja));
-        pinBtn.setTextOff(ui("固定", "Pin", ja));
-        pinBtn.setText(pinBtn.isChecked() ? pinBtn.getTextOn() : pinBtn.getTextOff());
-        pinBtn.setContentDescription(ui("受信内容を固定", "Pin received message", ja));
+        applyPinStyle();
 
         collapseBtn.setText(collapsed
             ? ui("ひらく", "Expand", ja) : ui("たたむ", "Collapse", ja));
@@ -658,9 +662,10 @@ final class ReceiveCard {
         b.setEllipsize(TextUtils.TruncateAt.END);
         b.setAllCaps(false);
         b.setClickable(true);
+        b.setFocusable(false);
         b.setMinWidth(0);
-        b.setMinHeight(dp(30));
-        b.setPadding(dp(2), 0, dp(2), 0);
+        b.setMinHeight(dp(36));
+        b.setPadding(dp(3), 0, dp(3), 0);
         b.setTextColor(stateColors(palette.accent, palette.text));
         b.setBackground(roundedStates(false));
         return b;
@@ -690,23 +695,44 @@ final class ReceiveCard {
         return bg;
     }
 
-    private ColorStateList checkedColors() {
-        return new ColorStateList(
-            new int[][] {
-                new int[] { android.R.attr.state_checked },
-                new int[] { android.R.attr.state_pressed },
-                new int[0]
-            },
-            new int[] { palette.accent, palette.accent, palette.text });
-    }
-
     private void runAction(Runnable action) {
         if (action == null) return;
+        pre();
         try {
             action.run();
         } catch (Throwable t) {
             Log.w(TAG, "card action failed", t);
+            actionErrorToast();
         }
+    }
+
+    private void pre() {
+        if (preAction != null) {
+            try { preAction.run(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void actionErrorToast() {
+        try {
+            android.widget.Toast.makeText(ime,
+                ui("操作を実行できませんでした", "Could not complete action"),
+                android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) { }
+    }
+
+    /** Solid accent fill when pinned so the state is unmistakable at a glance. */
+    private void applyPinStyle() {
+        boolean ja = LanguageSettings.isJaUi(ime);
+        pinBtn.setText(pinned ? ("✓ " + ui("固定中", "Pinned", ja)) : ui("固定", "Pin", ja));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1), pinned ? palette.accent : palette.muted);
+        bg.setColor(pinned ? withAlpha(palette.accent, 0xE6) : Color.TRANSPARENT);
+        pinBtn.setBackground(bg);
+        pinBtn.setTextColor(pinned ? palette.bg : palette.accent);
+        pinBtn.setContentDescription(pinned
+            ? ui("受信を固定中（タップで解除）", "Pinned (tap to unpin)", ja)
+            : ui("受信を固定（クリップボードの変化で切り替えない）", "Pin received message (stop clipboard updates)", ja));
     }
 
     /** Plain, non-interactive, non-persisting TextView used for card content. */
@@ -743,6 +769,8 @@ final class ReceiveCard {
     private static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
+
+    private String ui(String ja, String en) { return ui(ja, en, LanguageSettings.isJaUi(ime)); }
 
     private static String ui(String ja, String en, boolean jaUi) {
         return jaUi ? ja : en;

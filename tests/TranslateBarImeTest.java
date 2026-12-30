@@ -41,6 +41,11 @@ public class TranslateBarImeTest {
         assert TranslateBar.includeOverlay(150, 24) == 24;
         assert TranslateBar.includeOverlay(150, -1) == 150;
         assert TranslateBar.includeOverlay(150, 160) == 150;
+        assert TranslateBar.sameReceiveField(7, "com.example.app", 7, "com.example.app", false);
+        assert !TranslateBar.sameReceiveField(0, "com.example.app", 0, "com.example.app", false);
+        assert TranslateBar.sameReceiveField(0, "com.example.app", 0, "com.example.app", true);
+        assert !TranslateBar.sameReceiveField(7, "com.example.app", 8, "com.example.app", true);
+        assert !TranslateBar.sameReceiveField(7, "com.example.app", 7, "other.app", true);
         System.out.println("TranslateBar IME regression tests passed");
     }
 

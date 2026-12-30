@@ -131,6 +131,16 @@ public final class TranslateBar implements ServiceConnection {
         try {
             if (ime == null) return;
             if (info == null || !java.util.Objects.equals(enabledApp, info.packageName)) enabledApp = null;
+            // A restart on the same verified field (or a new connection wrapper
+            // for that field) must not throw away a pinned receive card.
+            if (active != null && active.ime == ime && eligible(ime, info)
+                    && sameReceiveField(active.editorField, active.editorPackage,
+                        info.fieldId, info.packageName,
+                        active.initialConnection == ime.getCurrentInputConnection())) {
+                active.receivedIn = ime.getCurrentInputConnection();
+                active.readEpoch.incrementAndGet();
+                return;
+            }
             if (preserveOnRestart(restarting, active != null && active.ime == ime)) {
                 // Same-editor restart: preserve the current bar and card. A new field arrives
                 // with restarting=false, which disposes the old card before showing the new bar.
@@ -161,6 +171,16 @@ public final class TranslateBar implements ServiceConnection {
     /** A same-editor restart keeps state; a new field must dispose the old bar and card. */
     static boolean preserveOnRestart(boolean restarting, boolean sameImeActive) {
         return restarting && sameImeActive;
+    }
+
+    /**
+     * True when a receive session belongs to this editor. fieldId=0 is shared by
+     * many web/app views, so it only matches when the connection itself matches.
+     */
+    static boolean sameReceiveField(int knownFieldId, String knownPackage, int newFieldId,
+                                    String newPackage, boolean sameConnection) {
+        if (!java.util.Objects.equals(knownPackage, newPackage) || knownFieldId != newFieldId) return false;
+        return knownFieldId != 0 || sameConnection;
     }
 
     /** Hooked at every return of onComputeInsets: extend reported insets by bar height. No window ops here. */
@@ -471,11 +491,14 @@ public final class TranslateBar implements ServiceConnection {
             boolean barButton = anchor == srcBtn || anchor == tgtBtn;
             int listH, yScreen, xScreen;
             if (!barButton) {
-                // Card header dropdown: open directly below that button, bounded by the bar top.
+                // Card header dropdown: open below that button and never over the
+                // bottom Pin/Reply action row. If short on space, open above it.
                 int anchorBottom = aScreen[1] + anchor.getHeight();
-                int spaceBelowBtn = rScreen[1] - dp(4) - anchorBottom;
+                int actionsTop = receiveCard != null ? receiveCard.actionsTopOnScreen() : 0;
+                int lowerBound = actionsTop > aScreen[1] ? actionsTop : rScreen[1];
+                int spaceBelowBtn = lowerBound - dp(4) - anchorBottom;
                 if (spaceBelowBtn >= rowH * 2) {
-                    listH = Math.min(dp(240), spaceBelowBtn);
+                    listH = Math.min(dp(220), spaceBelowBtn);
                     yScreen = anchorBottom;
                 } else {
                     listH = Math.min(dp(200), aScreen[1] - frameTop - dp(4));
@@ -486,9 +509,10 @@ public final class TranslateBar implements ServiceConnection {
                 int rowBottom = rScreen[1] + row.getHeight();
                 int above = rScreen[1] - frameTop - dp(8);
                 int below = screenH - rowBottom - dp(8);
-                boolean openBelow = receiveCard != null ? below >= rowH * 2 : (above < dp(140) && below > above);
-                listH = receiveCard != null && !openBelow
-                    ? Math.min(dp(140), above) : Math.min(dp(280), openBelow ? below : above);
+                // While a card is open, never open the bar menu over Gboard keys;
+                // open above the bar (over the card body, outside-tap dismisses).
+                boolean openBelow = receiveCard != null ? false : (above < dp(140) && below > above);
+                listH = Math.min(dp(280), openBelow ? below : above);
                 yScreen = openBelow ? rowBottom : rScreen[1] - listH;
                 xScreen = aScreen[0];
             }
@@ -500,16 +524,16 @@ public final class TranslateBar implements ServiceConnection {
             final PopupWindow menu = new PopupWindow(list, width, listH, false);
             menu.setFocusable(false);
             menu.setTouchable(true);
-            // Outside taps must not pre-dismiss a non-focusable popup, which would race
-            // with the dropdown button's own click and immediately reopen the menu.
-            menu.setOutsideTouchable(false);
+            // Outside taps dismiss this non-modal menu via ACTION_OUTSIDE while the
+            // touch itself still reaches Pin/Reply or the underlying view.
+            menu.setOutsideTouchable(true);
             if (Build.VERSION.SDK_INT >= 29) menu.setTouchModal(false);
             menu.setClippingEnabled(false);
             android.graphics.drawable.GradientDrawable menuBg = new android.graphics.drawable.GradientDrawable();
             menuBg.setColor(palette.bg);
             menuBg.setStroke(dp(1), palette.muted);
             menu.setBackgroundDrawable(menuBg);
-            menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+            menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
             langPopup = menu;
             menu.setOnDismissListener(() -> {
                 if (langPopup == menu) langPopup = null;
@@ -833,15 +857,16 @@ public final class TranslateBar implements ServiceConnection {
             ReceiveCard card = new ReceiveCard(ime, row,
                 v -> showReceiveLanguageMenu(true, v), v -> showReceiveLanguageMenu(false, v),
                 this::closeReceive);
+            card.setPreAction(this::dismissLanguagePicker);
             card.setActions(() -> {
                 if (card.isPinned()) unregisterReceiveClipboard();
                 else registerReceiveClipboard();
+                Toast.makeText(ime, card.isPinned()
+                    ? ui("固定しました。このメッセージを表示したままにします", "Pinned — keeping this message")
+                    : ui("固定を解除しました", "Unpinned"), Toast.LENGTH_SHORT).show();
+                if (!card.isPinned()) applyClipboardToReceive(false);
             }, () -> applyClipboardToReceive(false), () -> {
-                if (!sameReceiveEditor() || !Languages.isTarget(receivedFrom)) {
-                    Toast.makeText(ime, ui("受信の翻訳元を指定してください", "Choose a source language first"), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                setPair(Languages.isSource(receivedTo) ? receivedTo : Languages.AUTO, receivedFrom);
+                applyReplyFromCard();
             });
             if (!card.show()) {
                 status(Phase.ERROR, ui("受信翻訳を表示する空きがありません", "Not enough room for received translation"));
@@ -863,6 +888,7 @@ public final class TranslateBar implements ServiceConnection {
             registerReceiveClipboard();
             applyClipboardToReceive(false);
         } catch (Throwable t) {
+            Log.w(TAG, "openReceive failed", t);
             if (receiveCard != null) receiveCard.dismiss();
         }
     }
@@ -895,6 +921,7 @@ public final class TranslateBar implements ServiceConnection {
 
     private void applyClipboardToReceive(boolean fromListener) {
         if (receiveCard == null || !isUserUnlocked(ime)) return;
+        if (fromListener && receiveCard.isPinned()) return;
         if (!sameReceiveEditor()) {
             receiveCard.dismiss();
             return;
@@ -950,7 +977,14 @@ public final class TranslateBar implements ServiceConnection {
     }
 
     private boolean sameReceiveEditor() {
-        return sameEditor(receivedIn);
+        if (active != this || receiveCard == null || !allowedHere()) return false;
+        InputConnection current = ime.getCurrentInputConnection();
+        if (current == null || receivedIn == null) return false;
+        if (current == receivedIn) return true;
+        EditorInfo info = ime.getCurrentInputEditorInfo();
+        if (info == null || !sameReceiveField(editorField, editorPackage, info.fieldId, info.packageName, false)) return false;
+        receivedIn = current;
+        return true;
     }
 
     private boolean sameEditor(InputConnection editor) {
@@ -989,6 +1023,30 @@ public final class TranslateBar implements ServiceConnection {
             releaseService();
             status(Phase.OFF, hint());
         }
+    }
+
+    /** Applies the reply pair from the receive card and makes the effect visible. */
+    private void applyReplyFromCard() {
+        if (receiveCard == null || !allowedHere()) {
+            Toast.makeText(ime, ui("この入力欄では切り替えられません", "Cannot switch in this field"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LocaleList locales = ime.getResources().getConfiguration().getLocales();
+        java.util.Locale locale = locales.isEmpty() ? java.util.Locale.getDefault() : locales.get(0);
+        String[] pair = Languages.replyPair(receivedFrom, receivedTo, draftTo(), locale);
+        HkmPrefs.savePair(ime, editorPackage, pair[0], pair[1]);
+        refreshLanguageButtons();
+        if (!enabled) {
+            userToggle(true);
+        } else {
+            cancelTranslation(TranslationService.MODE_REPLY);
+            resetDraft();
+            resumeDraft();
+        }
+        String fromLabel = Languages.displayLabel(pair[0], jaUi());
+        String toLabel = Languages.displayLabel(pair[1], jaUi());
+        Toast.makeText(ime, ui("返信モード: ", "Reply: ") + fromLabel + " → " + toLabel + " "
+            + ui("（入力して訳をタップ）", "(type, then tap translation)"), Toast.LENGTH_LONG).show();
     }
 
     private void cancelTranslation(String mode) {

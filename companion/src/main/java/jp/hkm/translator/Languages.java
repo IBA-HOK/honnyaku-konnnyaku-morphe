@@ -238,6 +238,27 @@ public final class Languages {
     }
 
     /**
+     * Outgoing pair for replying to a message shown in the receive card: from the
+     * card's target (the language the user reads) back to the card's source. When
+     * the card source is Auto or matches the user's language, a distinct concrete
+     * target is chosen instead of leaving the pair unchanged or invalid.
+     */
+    public static String[] replyPair(String receivedFrom, String receivedTo, String currentTarget,
+                                     java.util.Locale deviceLocale) {
+        String from = isTarget(receivedTo) ? receivedTo : forLocale(deviceLocale);
+        String to = isTarget(receivedFrom) ? receivedFrom : null;
+        if (to == null || to.equals(from)) {
+            if (isTarget(currentTarget) && !currentTarget.equals(from)) {
+                to = currentTarget;
+            } else {
+                String localeTarget = forLocale(deviceLocale);
+                to = !localeTarget.equals(from) ? localeTarget : ("ja".equals(from) ? DEFAULT_TARGET : "ja");
+            }
+        }
+        return new String[]{from, to};
+    }
+
+    /**
      * Converts a source selection into the value passed to JNI. Upstream
      * microPLaMo treats an empty source string as auto-detect.
      */
