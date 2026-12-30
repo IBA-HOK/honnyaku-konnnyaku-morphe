@@ -4,6 +4,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.*;
 import java.io.File;
+import java.util.function.BooleanSupplier;
 
 /**
  * Translation runtime hosted inside the patched IME package. The translate bar
@@ -85,6 +86,20 @@ public final class TranslationService extends Service {
     private static final int LANE_NONE = TranslationLaneState.LANE_NONE;
     private static final int LANE_DRAFT = TranslationLaneState.LANE_DRAFT;
     private static final int LANE_RECEIVE = TranslationLaneState.LANE_RECEIVE;
+
+    /** Unchecked marker used to abandon a protected-segment walk at once. */
+    private static final class TranslationCancelled extends RuntimeException {
+        TranslationCancelled() {
+            super("translation cancelled");
+        }
+    }
+
+    /** Carries the engine's checked failure through the Function<String,String>. */
+    private static final class TranslationFailed extends RuntimeException {
+        TranslationFailed(Throwable cause) {
+            super(cause);
+        }
+    }
 
     private final HandlerThread thread = new HandlerThread("microplamo", THREAD_PRIORITY);
     private Handler worker;
@@ -275,7 +290,7 @@ public final class TranslationService extends Service {
                 ? explicitTarget : LanguageSettings.target(this);
             if (!lanes.beginDraftAttempt(request)) return;
             try {
-                String result = engine.translate(
+                String result = translateProtected(
                     model, text, sourceLang, targetLang,
                     () -> isDraftCurrent(request)
                 ).trim();
@@ -320,7 +335,7 @@ public final class TranslationService extends Service {
                 ? job.target : LanguageSettings.target(this);
             if (!lanes.beginReceiveAttempt(ticket)) return;
             try {
-                String result = engine.translate(
+                String result = translateProtected(
                     model, job.text, sourceLang, targetLang,
                     () -> isReceiveCurrent(ticket)
                 ).trim();
@@ -338,6 +353,45 @@ public final class TranslationService extends Service {
                     "翻訳失敗 • モデルと空きメモリを確認してください");
             }
         }
+    }
+
+    /**
+     * Translates {@code text} while leaving protected names and URLs untouched.
+     * The same language pair, model and cancellation fence are used for every
+     * segment the protector asks for. A checked engine failure is carried out as
+     * an unchecked failure because {@link java.util.function.Function} cannot
+     * throw it; the caller still replies only while this request is current.
+     * When the request stops being current the walk is abandoned immediately,
+     * and a protector that swallowed that signal is detected before returning,
+     * so a partial decode can never be delivered.
+     */
+    private String translateProtected(
+        File model, String text, String sourceLang, String targetLang,
+        BooleanSupplier isCurrent
+    ) {
+        // A change in thread count takes effect at the next inference.
+        engine.setPowerSave(HkmPrefs.powerSave(this));
+        String translated = ProtectedText.translate(
+            text,
+            HkmPrefs.protectedNames(this),
+            segment -> {
+                if (!isCurrent.getAsBoolean()) throw new TranslationCancelled();
+                final String result;
+                try {
+                    result = engine.translate(
+                        model, segment, sourceLang, targetLang, isCurrent
+                    ).trim();
+                } catch (Exception e) {
+                    throw new TranslationFailed(e);
+                }
+                // A decode interrupted by a newer request can return partial
+                // text; abandon the walk instead of reassembling any of it.
+                if (!isCurrent.getAsBoolean()) throw new TranslationCancelled();
+                return result;
+            }
+        );
+        if (!isCurrent.getAsBoolean()) throw new TranslationCancelled();
+        return translated == null ? "" : translated;
     }
 
     /** True while this request is still the newest one in its lane and open. */

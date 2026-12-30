@@ -20,6 +20,17 @@ final class InferenceThreads {
         return Holder.THREADS;
     }
 
+    /**
+     * Thread count for an open. Power saving halves the normal count (never
+     * below one thread), so a later open uses less power while still making
+     * progress on the single worker.
+     */
+    static int forNativeOpen(boolean powerSave) {
+        int threads = Holder.THREADS;
+        if (!powerSave) return threads;
+        return Math.max(1, threads / 2);
+    }
+
     static int select(int available, int bigCores) {
         // A lone faster core may just be a prime core, not the entire big cluster.
         int wanted = bigCores >= 2 ? Math.min(bigCores, MAX_THREADS) : MAX_THREADS;

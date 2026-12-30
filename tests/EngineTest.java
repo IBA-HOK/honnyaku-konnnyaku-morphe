@@ -36,6 +36,20 @@ public class EngineTest {
             assert engine.translate(model, "hi", "en", "ja").equals("en:ja:polite:96!");
             Plamo3Native.onToken = engine::cancel;
             assert engine.translate(model, "hi", "en", "ja").equals("en:ja:polite:96");
+            Plamo3Native.onToken = () -> {};
+            Plamo3Native.onOpen = () -> {};
+            int normal = Plamo3Native.openedThreads;
+            int opens = Plamo3Native.opens;
+            engine.setPowerSave(true);
+            assert Plamo3Native.opens == opens;
+            engine.translate(model, "hello", "en", "ja");
+            assert Plamo3Native.openedThreads == Math.max(1, normal / 2);
+            int reducedOpens = Plamo3Native.opens;
+            engine.translate(model, "world", "en", "ja");
+            assert Plamo3Native.opens == reducedOpens;
+            engine.setPowerSave(false);
+            engine.translate(model, "hello", "en", "ja");
+            assert Plamo3Native.openedThreads == normal;
         } finally {
             engine.close();
         }

@@ -51,6 +51,14 @@ public final class Engine {
     private String loadedPath;
     private long loadedLength;
     private long loadedLastModified;
+    private int loadedThreads;
+
+    /**
+     * Requested thread policy for the next model open. Changing it never
+     * interrupts a decode; the next open (for example the first translation
+     * after the preference changes) picks up the reduced count.
+     */
+    private boolean powerSave;
 
     /**
      * Incremented by {@link #cancel()}. A translation only emits tokens while this
@@ -174,6 +182,16 @@ public final class Engine {
     }
 
     /**
+     * Enables or disables the lower-power inference thread count. This does not
+     * reopen an already loaded model: the reduced count is used the next time
+     * the model has to be opened (a different model file, a close, or the next
+     * translation after the setting changed).
+     */
+    public synchronized void setPowerSave(boolean enabled) {
+        powerSave = enabled;
+    }
+
+    /**
      * Releases the native model context. Safe to call more than once. A later call to
      * {@link #translate} opens its model again lazily.
      */
@@ -183,6 +201,7 @@ public final class Engine {
         loadedPath = null;
         loadedLength = 0L;
         loadedLastModified = 0L;
+        loadedThreads = 0;
         if (oldHandle != 0L) {
             try {
                 Plamo3Native.nativeClose(oldHandle);
@@ -195,10 +214,12 @@ public final class Engine {
     private void ensureModelLoaded(File model, String path) throws Exception {
         final long length = model.length();
         final long lastModified = model.lastModified();
+        final int threads = InferenceThreads.forNativeOpen(powerSave);
         if (handle != 0L
             && path.equals(loadedPath)
             && length == loadedLength
-            && lastModified == loadedLastModified) {
+            && lastModified == loadedLastModified
+            && threads == loadedThreads) {
             return;
         }
 
@@ -213,7 +234,7 @@ public final class Engine {
 
         final long newHandle;
         try {
-            newHandle = Plamo3Native.nativeOpen(path, MAX_CONTEXT, InferenceThreads.forNativeOpen());
+            newHandle = Plamo3Native.nativeOpen(path, MAX_CONTEXT, threads);
         } catch (LinkageError error) {
             throw new IOException(
                 "microPLaMo native library is unavailable; run companion/fetch-engine.sh "
@@ -231,5 +252,6 @@ public final class Engine {
         loadedPath = path;
         loadedLength = length;
         loadedLastModified = lastModified;
+        loadedThreads = threads;
     }
 }
