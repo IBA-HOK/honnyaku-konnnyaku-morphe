@@ -26,6 +26,8 @@ public class TranslateBarImeTest {
     public static void main(String[] args) throws Exception {
         checkReadStaleness();
         checkRestartPreservation();
+        checkPinnedReceive();
+        checkPinSessionBoundary();
         checkPublicHookContract();
         assert BarView.heightDp(false, false) == BarView.heightDp(false, true);
         assert BarView.heightDp(false, false) < BarView.heightDp(true, true);
@@ -44,6 +46,7 @@ public class TranslateBarImeTest {
         assert TranslateBar.sameReceiveField(7, "com.example.app", 7, "com.example.app", false);
         assert !TranslateBar.sameReceiveField(0, "com.example.app", 0, "com.example.app", false);
         assert TranslateBar.sameReceiveField(0, "com.example.app", 0, "com.example.app", true);
+        assert !TranslateBar.sameReceiveField(-1, "chat", -1, "chat", false);
         assert !TranslateBar.sameReceiveField(7, "com.example.app", 8, "com.example.app", true);
         assert !TranslateBar.sameReceiveField(7, "com.example.app", 7, "other.app", true);
         System.out.println("TranslateBar IME regression tests passed");
@@ -63,6 +66,33 @@ public class TranslateBarImeTest {
         assert !TranslateBar.preserveOnRestart(false, false);
     }
 
+    private static void checkPinnedReceive() {
+        Object ime = new Object(), editor = new Object();
+        TranslateBar.PinnedReceive pin = new TranslateBar.PinnedReceive(ime, editor, 7,
+            "chat", "Hello", "en", "ja", "こんにちは");
+        assert pin.matches(ime, new Object(), 7, "chat");
+        assert !pin.matches(ime, editor, 8, "chat");
+        assert !pin.matches(ime, editor, 7, "other");
+        assert !pin.matches(new Object(), editor, 7, "chat");
+        assert pin.translation.equals("こんにちは") && pin.text.equals("Hello");
+        TranslateBar.PinnedReceive anonymous = new TranslateBar.PinnedReceive(ime, editor, 0,
+            "chat", "Hello", "en", "ja", null);
+        assert anonymous.matches(ime, editor, 0, "chat");
+        assert !anonymous.matches(ime, new Object(), 0, "chat");
+        anonymous.connection.clear();
+        assert !anonymous.matches(ime, null, 0, "chat");
+    }
+
+    private static void checkPinSessionBoundary() throws Exception {
+        Field pending = TranslateBar.class.getDeclaredField("pendingPin");
+        pending.setAccessible(true);
+        pending.set(null, new TranslateBar.PinnedReceive(new Object(), new Object(), 7,
+            "chat", "Hello", "en", "ja", "こんにちは"));
+        assert pending.get(null) != null;
+        TranslateBar.onFinishInput(null);
+        assert pending.get(null) == null;
+    }
+
     private static void checkPublicHookContract() throws Exception {
         Method hook = TranslateBar.class.getDeclaredMethod(
             "onStartInput", InputMethodService.class, EditorInfo.class, boolean.class);
@@ -75,5 +105,9 @@ public class TranslateBarImeTest {
         assert revision.getType() == int.class;
         assert TranslateBar.class.getDeclaredField("readPending").getType() == AtomicBoolean.class;
         assert TranslateBar.class.getDeclaredField("readEpoch").getType() == AtomicInteger.class;
+        Method finish = TranslateBar.class.getDeclaredMethod("onFinishInput", InputMethodService.class);
+        int finishModifiers = finish.getModifiers();
+        assert Modifier.isPublic(finishModifiers) && Modifier.isStatic(finishModifiers);
+        assert finish.getReturnType() == void.class;
     }
 }

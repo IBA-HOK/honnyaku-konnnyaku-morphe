@@ -11,7 +11,7 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 Choose the **Pre-release** entry in [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases) for the features below. The `latest` link still points to the stable version. This is an unofficial build. Keep a fallback keyboard enabled.
 
 - **Write in stages:** tap a translation at the end of the line, then keep typing. Only the new part is translated while the committed prefix still matches. **Undo** restores a recent translation in compatible editors, preserving your additions.
-- **Read and reply:** pin the received message to stop clipboard updates, refresh explicitly, collapse it, or use its language for your reply. A reply takes priority over a pending received translation, which can restart afterward.
+- **Read and reply:** pin a received message to stop clipboard updates and restore the card when you reopen the keyboard in the same identifiable field. The card hides with the keyboard. You can refresh it explicitly, collapse it, or use its language for your reply. A reply takes priority over a pending received translation, which can restart afterward.
 - **Check before sending:** open details or long-press the preview to read the full result. With no current result, select text or place the cursor at the end of a long line and open details for manual translation. Reverse translation is for comparison, not a guarantee of accuracy. HKM never presses Send.
 - **Personalize:** use either language menu to save or swap pairs. Settings include appearance, app-specific rules, privacy, protected names, power saving and model management.
 
@@ -53,7 +53,7 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 | やりたいこと | 操作 |
 | --- | --- |
 | 一文ずつ返信する | 行末で訳をタップしてから追記すると、反映済みの部分が一致する間は続きだけを翻訳します。対応する入力欄では「元に戻す」で追記を残して直前の訳を戻せます。 |
-| 相手の文を読みながら返信する | 受信カードの固定でコピーへの追従を止め、必要なときだけ更新できます。折りたたみや返信言語への反映もできます。返信翻訳を優先し、中断した受信翻訳は後からやり直します。 |
+| 相手の文を読みながら返信する | 受信カードを固定すると、別の文をコピーしても表示は変わりません。キーボードを閉じるとカードも隠れますが、同じ入力欄と確認できれば開き直したときに復元します。手動更新、折りたたみ、返信言語への反映もできます。返信翻訳を優先し、中断した受信翻訳は後からやり直します。 |
 | 訳の意味を確認する | 詳細ボタンまたは訳の長押しで全文を確認できます。逆翻訳は確認の補助であり、正確性を保証するものではありません。送信は必ず元のアプリで行います。 |
 | 長文や選択範囲を訳す | 範囲を選択するか長い行の末尾にカーソルを置き、詳細を開いて明示的に翻訳します。分割翻訳のため、文をまたぐニュアンスは確認してください。 |
 | よく使う組み合わせに戻る | 翻訳元・翻訳先のメニューから言語ペアの保存や入れ替えができます。 |

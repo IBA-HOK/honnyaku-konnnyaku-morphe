@@ -165,7 +165,7 @@ final class ReceiveCard {
         closeBackground.setColor(stateColors(withAlpha(palette.accent, 0x33),
             Color.TRANSPARENT));
         closeBtn.setBackground(closeBackground);
-        closeBtn.setOnClickListener(v -> dismiss());
+        closeBtn.setOnClickListener(v -> closeByUser());
         header.addView(closeBtn, new LinearLayout.LayoutParams(
             dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -354,6 +354,16 @@ final class ReceiveCard {
     /** True while the received message is pinned against clipboard updates. */
     public boolean isPinned() {
         return pinned;
+    }
+
+    void restorePin() {
+        pinned = true;
+        applyPinStyle();
+    }
+
+    void closeByUser() {
+        pinned = false;
+        dismiss();
     }
 
     /**

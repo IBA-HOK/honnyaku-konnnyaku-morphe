@@ -15,6 +15,8 @@ There is one patch, **Translate bar**, in the `jp.hkm.patches.gboard` package.
      `jp.hkm.bridge.TranslateBar.show(InputMethodService)`.
    - `onWindowHidden()` and `onFinishInputView(boolean)` call
      `jp.hkm.bridge.TranslateBar.hide(InputMethodService)`.
+   - `onFinishInput()` calls `jp.hkm.bridge.TranslateBar.onFinishInput(InputMethodService)`
+     to discard a saved receive card when the input session ends.
 
    The patch fails with an explicit error if no concrete `InputMethodService` subclass or no
    usable show/hide lifecycle method is found.

@@ -8,7 +8,7 @@ def check_hooks(lines, owner):
         'onWindowShown': 'show',
         'onWindowHidden': 'hide',
         'onFinishInputView': 'hide',
-        'onFinishInput': 'hide',
+        'onFinishInput': 'onFinishInput',
         'onComputeInsets': 'onInsets',
     }
     remaining = expected.copy()

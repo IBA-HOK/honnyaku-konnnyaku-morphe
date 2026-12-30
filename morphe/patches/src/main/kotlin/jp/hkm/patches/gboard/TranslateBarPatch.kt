@@ -26,6 +26,8 @@ private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SE
 private const val START_INPUT_REFERENCE =
     "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE$EDITOR_INFO_TYPE" + "Z)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
+private const val FINISH_INPUT_REFERENCE =
+    "$EXTENSION_CLASS_TYPE->onFinishInput($INPUT_METHOD_SERVICE_TYPE)V"
 private const val INSETS_TYPE = "Landroid/inputmethodservice/InputMethodService\$Insets;"
 private const val INSETS_REFERENCE = "$EXTENSION_CLASS_TYPE->onInsets($INPUT_METHOD_SERVICE_TYPE$INSETS_TYPE)V"
 
@@ -37,6 +39,7 @@ private const val ON_START_INPUT_VIEW = "onStartInputView"
 private const val ON_WINDOW_SHOWN = "onWindowShown"
 private const val ON_WINDOW_HIDDEN = "onWindowHidden"
 private const val ON_FINISH_INPUT_VIEW = "onFinishInputView"
+private const val ON_FINISH_INPUT = "onFinishInput"
 
 private val START_INPUT_VIEW_PARAMETERS = listOf("Landroid/view/inputmethod/EditorInfo;", "Z")
 private val FINISH_INPUT_VIEW_PARAMETERS = listOf("Z")
@@ -182,8 +185,8 @@ private fun installLifecycleHooks() {
         findNearestDeclaringHook(classDef, "onComputeInsets", listOf(INSETS_TYPE), superclasses)?.let { ins ->
             insetsOwners += ins.ownerType
         }
-        findNearestDeclaringHook(classDef, "onFinishInput", emptyList(), superclasses)?.let { finish ->
-            hooks += LifecycleHook(finish.ownerType, finish.methodName, finish.parameterTypes, HIDE_REFERENCE)
+        findNearestDeclaringHook(classDef, ON_FINISH_INPUT, emptyList(), superclasses)?.let { finish ->
+            hooks += LifecycleHook(finish.ownerType, finish.methodName, finish.parameterTypes, FINISH_INPUT_REFERENCE)
         }
     }
 
