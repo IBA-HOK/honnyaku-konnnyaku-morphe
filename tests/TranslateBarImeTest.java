@@ -30,8 +30,14 @@ public class TranslateBarImeTest {
         assert BarView.heightDp(false, false) == BarView.heightDp(false, true);
         assert BarView.heightDp(false, false) < BarView.heightDp(true, true);
         assert BarView.heightDp(true, true) < BarView.heightDp(true, false);
+        assert BarView.previewHeightDp(true, false) == 48;
+        assert BarView.previewHeightDp(true, true) == 24;
+        for (boolean compact : new boolean[]{true, false}) {
+            assert BarView.heightDp(true, compact) == 32 + BarView.previewHeightDp(true, compact);
+            assert BarView.heightDp(false, compact) == 32;
+        }
         assert BarView.widthScale(340) == 1f;
-        assert BarView.widthScale(240) * 302 <= 241;
+        assert BarView.widthScale(240) * 320 <= 241;
         assert TranslateBar.includeOverlay(150, 24) == 24;
         assert TranslateBar.includeOverlay(150, -1) == 150;
         assert TranslateBar.includeOverlay(150, 160) == 150;

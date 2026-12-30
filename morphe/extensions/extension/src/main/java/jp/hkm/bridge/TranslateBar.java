@@ -235,7 +235,7 @@ public final class TranslateBar implements ServiceConnection {
             userToggle(checked);
         });
         toggleCol.setOnClickListener(v -> { if (toggle.isEnabled()) toggle.toggle(); });
-        preview.setOnClickListener(v -> {
+        bar.previewArea.setOnClickListener(v -> {
             if (!enabled) userToggle(true);
             else if (phase == Phase.READY) apply();
             else if (phase == Phase.ERROR) { resetDraft(); resumeDraft(); }
@@ -246,7 +246,7 @@ public final class TranslateBar implements ServiceConnection {
         });
         undoBtn.setOnClickListener(v -> { if (panel == null) undoLastCommit(); });
         bar.more.setOnClickListener(v -> openPanel());
-        preview.setOnLongClickListener(v -> { openPanel(); return true; });
+        bar.previewArea.setOnLongClickListener(v -> { openPanel(); return true; });
         bar.settings.setOnClickListener(v -> openSettings());
         bar.close.setOnClickListener(v -> { dismissed = true; hide(ime); });
         srcBtn.setOnClickListener(v -> showLanguageMenu(true, v));

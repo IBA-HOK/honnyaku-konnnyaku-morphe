@@ -17,15 +17,8 @@ import jp.hkm.translator.LanguageSettings;
 /**
  * Programmatic HKM bar surface above the IME.
  *
- * <p>The bar has three heights:
- * <ul>
- *   <li>normal enabled (default): a full-width original/preview area above a
- *       48dp controls row, 84dp total;</li>
- *   <li>compact enabled ({@link HkmPrefs#compact(android.content.Context)}):
- *       original and preview side by side above a 36dp controls row, 56dp total;</li>
- *   <li>translation off: the preview area collapses and only the controls row
- *       remains, 44dp total.</li>
- * </ul>
+ * <p>Both text lines and their padding form one hit target. The language
+ * pair and the other controls live in a separate horizontal strip below it.
  *
  * <p>The owner drives all interaction and data state. In particular this view
  * never binds click listeners, never changes the checked state of the toggle,
@@ -35,34 +28,25 @@ import jp.hkm.translator.LanguageSettings;
  * panel.
  */
 public final class BarView {
-    // Package-visible so TranslateBar can mirror the same geometry without duplicating numbers.
-    static final int HEIGHT_NORMAL_DP = 84;
-    static final int HEIGHT_COMPACT_DP = 56;
-    static final int HEIGHT_OFF_DP = 44;
+    private static final int CONTROLS_DP = 32;
+    private static final int PREVIEW_NORMAL_DP = 48;
+    private static final int PREVIEW_COMPACT_DP = 24;
     static final int TOGGLE_WIDTH_DP = 48;
     static final int UNDO_WIDTH_DP = 48;
     static final int RECEIVE_WIDTH_DP = 50;
     static final int ICON_WIDTH_DP = 28;
-    static final int LANG_MIN_WIDTH_DP = 72;
+    static final int LANG_MIN_WIDTH_DP = 90;
 
     private static final int PAD_HORIZONTAL_DP = 8;
-    private static final int PAD_VERTICAL_DP = 2;
-    private static final int PREVIEW_NORMAL_DP = 32;
-    private static final int PREVIEW_COMPACT_DP = 16;
-    private static final int CONTROLS_NORMAL_DP = 48;
-    private static final int CONTROLS_COMPACT_DP = 36;
-    private static final int CONTROLS_OFF_DP = 40;
-
     private final InputMethodService ime;
-    private final LinearLayout previewArea;
+    final LinearLayout previewArea;
     private final LinearLayout controls;
-    private final LinearLayout langCol;
-    private final TextView toggleLabel;
+    private final TextView direction;
     private HkmPalette palette;
 
     /** Root of the bar; use this as the PopupWindow content view. */
     public final LinearLayout row;
-    /** Translate caption + switch column. */
+    /** Switch touch area. */
     public final LinearLayout toggleCol;
     public final TextView preview;
     public final TextView original;
@@ -85,16 +69,14 @@ public final class BarView {
         row.setOrientation(LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setSaveEnabled(false);
-        row.setPadding(dp(PAD_HORIZONTAL_DP), dp(PAD_VERTICAL_DP),
-            dp(PAD_HORIZONTAL_DP), dp(PAD_VERTICAL_DP));
         row.setBackgroundColor(palette.bg);
 
         previewArea = new LinearLayout(ime);
         previewArea.setOrientation(LinearLayout.VERTICAL);
         previewArea.setGravity(Gravity.CENTER_VERTICAL);
         previewArea.setSaveEnabled(false);
-        previewArea.setFocusable(false);
-        previewArea.setFocusableInTouchMode(false);
+        previewArea.setFocusable(true);
+        previewArea.setPadding(dp(PAD_HORIZONTAL_DP), 0, dp(PAD_HORIZONTAL_DP), 0);
 
         original = makeText("", palette.muted, 11f);
         original.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -103,7 +85,10 @@ public final class BarView {
         original.setPadding(0, 0, 0, 0);
         original.setVisibility(View.GONE);
 
-        preview = makeText("", palette.accent, 12f);
+        preview = makeText("", palette.accent, 15f);
+        // The parent owns tap and long press even when a gesture starts on text.
+        preview.setClickable(false);
+        preview.setFocusable(false);
         preview.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         preview.setPadding(dp(2), 0, dp(2), 0);
         // The preview is the most important changing text: let a screen reader
@@ -121,42 +106,30 @@ public final class BarView {
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.setSaveEnabled(false);
-        controls.setPadding(0, 0, 0, 0);
+        controls.setPadding(dp(4), 0, dp(4), 0);
         controls.setBackground(rounded(palette.surface, 12));
         row.addView(controls, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(CONTROLS_NORMAL_DP)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(CONTROLS_DP)));
 
-        langCol = new LinearLayout(ime);
-        langCol.setOrientation(LinearLayout.VERTICAL);
-        langCol.setGravity(Gravity.CENTER_VERTICAL);
-        langCol.setSaveEnabled(false);
-        langCol.setPadding(dp(2), 0, dp(2), 0);
-
-        srcBtn = makeText("", palette.text, 11f);
-        srcBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        srcBtn.setPadding(dp(4), 0, dp(2), 0);
-        srcBtn.setContentDescription(ui("翻訳元の言語を変更", "Change source language", ja));
-        tgtBtn = makeText("", palette.text, 11f);
-        tgtBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        tgtBtn.setPadding(dp(4), 0, dp(2), 0);
-        tgtBtn.setContentDescription(ui("翻訳先の言語を変更", "Change target language", ja));
-        langCol.addView(srcBtn, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        langCol.addView(tgtBtn, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout languages = new LinearLayout(ime);
+        languages.setOrientation(LinearLayout.HORIZONTAL);
+        languages.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        languages.setSaveEnabled(false);
+        srcBtn = makeText("", palette.text, 12f);
+        tgtBtn = makeText("", palette.text, 12f);
+        direction = makeText("→", palette.muted, 13f);
+        direction.setClickable(false);
+        direction.setFocusable(false);
+        direction.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        languages.addView(srcBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        languages.addView(direction, new LinearLayout.LayoutParams(dp(14), ViewGroup.LayoutParams.MATCH_PARENT));
+        languages.addView(tgtBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         toggleCol = new LinearLayout(ime);
         toggleCol.setOrientation(LinearLayout.VERTICAL);
         toggleCol.setGravity(Gravity.CENTER);
         toggleCol.setSaveEnabled(false);
         toggleCol.setPadding(dp(2), 0, dp(2), 0);
-
-        toggleLabel = makeText(ui("翻訳", "Translate", ja), palette.accent, 9f);
-        toggleLabel.setGravity(Gravity.CENTER);
-        toggleLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        // The switch carries the accessible name and state; the caption is decoration.
-        toggleLabel.setFocusable(false);
-        toggleLabel.setClickable(false);
 
         toggle = new Switch(ime);
         toggle.setSaveEnabled(false);
@@ -169,8 +142,6 @@ public final class BarView {
         toggle.setContentDescription(ui("翻訳のオン・オフ", "Turn translation on or off", ja));
         applyToggleTints(palette);
 
-        toggleCol.addView(toggleLabel, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         toggleCol.addView(toggle, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -195,7 +166,7 @@ public final class BarView {
         close = makeText("×", palette.error, 20f);
         close.setContentDescription(ui("バーを閉じる", "Dismiss translation bar", ja));
 
-        controls.addView(langCol, new LinearLayout.LayoutParams(
+        controls.addView(languages, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         controls.addView(toggleCol, new LinearLayout.LayoutParams(
             dp(TOGGLE_WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT));
@@ -213,7 +184,7 @@ public final class BarView {
         controls.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (r - l == oldR - oldL) return;
             float density = ime.getResources().getDisplayMetrics().density;
-            float scale = widthScale((r - l) / density);
+            float scale = widthScale((r - l - v.getPaddingLeft() - v.getPaddingRight()) / density);
             fit(toggleCol, TOGGLE_WIDTH_DP, scale);
             fit(undoBtn, UNDO_WIDTH_DP, scale);
             fit(receiveBtn, RECEIVE_WIDTH_DP, scale);
@@ -235,8 +206,11 @@ public final class BarView {
 
     /** Pure height table, exposed for host-side tests. */
     static int heightDp(boolean enabled, boolean compact) {
-        if (!enabled) return HEIGHT_OFF_DP;
-        return compact ? HEIGHT_COMPACT_DP : HEIGHT_NORMAL_DP;
+        return CONTROLS_DP + previewHeightDp(enabled, compact);
+    }
+
+    static int previewHeightDp(boolean enabled, boolean compact) {
+        return enabled ? (compact ? PREVIEW_COMPACT_DP : PREVIEW_NORMAL_DP) : 0;
     }
 
     /**
@@ -257,13 +231,11 @@ public final class BarView {
 
         previewArea.setVisibility(enabled ? View.VISIBLE : View.GONE);
         previewArea.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        final int previewH = !enabled ? 0
-            : dp(compact ? PREVIEW_COMPACT_DP : PREVIEW_NORMAL_DP);
-        setHeight(previewArea, previewH);
-        final int controlsH = enabled
-            ? dp(compact ? CONTROLS_COMPACT_DP : CONTROLS_NORMAL_DP)
-            : dp(CONTROLS_OFF_DP);
-        setHeight(controls, controlsH);
+        // Subtract rounded pixel heights so both rows fit the reported IME inset.
+        setHeight(previewArea, dp(heightDp(enabled, compact)) - dp(CONTROLS_DP));
+        previewArea.setBackground(new android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(withAlpha(palette.accent, 0x33)), null,
+            new android.graphics.drawable.ColorDrawable(0xffffffff)));
 
         if (compact) {
             original.setLayoutParams(new LinearLayout.LayoutParams(
@@ -273,19 +245,17 @@ public final class BarView {
             original.setPadding(0, 0, dp(6), 0);
         } else {
             original.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f));
             preview.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 3f));
             original.setPadding(0, 0, 0, 0);
         }
-        preview.setTextSize(compact ? 10.5f : 12f);
+        preview.setTextSize(compact ? 13f : 15f);
         original.setTextSize(compact ? 10f : 11f);
         preview.setTextColor(palette.accent);
         original.setTextColor(palette.muted);
 
-        toggleLabel.setVisibility(enabled && !compact ? View.VISIBLE : View.GONE);
-        toggleLabel.setText(ui("翻訳", "Translate", ja));
-        toggleLabel.setTextColor(enabled ? palette.accent : palette.muted);
+        direction.setTextColor(palette.muted);
         toggle.setContentDescription(ui("翻訳のオン・オフ", "Turn translation on or off", ja));
 
         settings.setTextColor(palette.muted);
