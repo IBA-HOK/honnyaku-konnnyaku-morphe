@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HKM Keyboard device fixture (synthetic data)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.4;
+  }
+  main { max-width: 42rem; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+  h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; }
+  .note { font-weight: 600; }
+  label { display: block; font-weight: 600; margin-top: 1rem; }
+  input, textarea {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: .25rem;
+    padding: .5rem;
+    border: 1px solid #888;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  textarea { min-height: 4rem; resize: vertical; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+  button {
+    padding: .6rem .8rem;
+    border: 1px solid #888;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  #status { min-height: 1.3rem; font-weight: 600; }
+  fieldset { border: 1px solid #888; border-radius: 8px; padding: .75rem; margin: 1rem 0; }
+  legend { font-weight: 700; padding: 0 .25rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>HKM Keyboard device fixture</h1>
+<p class="note">Synthetic test data only.</p>
+<p>This static page is for the device checks in <code>docs/device-test.md</code>.
+It has no accounts, analytics, network calls or personal content. All values are
+generated locally. Serve it from the repository root with a local HTTP server
+and open it through <code>adb reverse</code>; see the device-test document.</p>
+
+<h2>Editable fields</h2>
+<label for="normal">Normal text (live translation)</label>
+<input id="normal" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+       placeholder="Type a synthetic phrase">
+
+<label for="email">E-mail type field (supported text variation)</label>
+<input id="email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false"
+       placeholder="synthetic@example.test">
+
+<label for="url">URL type field (supported unless URL translation is off)</label>
+<input id="url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+       placeholder="https://example.test/">
+
+<label for="password">Password field (HKM must not appear)</label>
+<input id="password" type="password" autocomplete="off" autocapitalize="off"
+       placeholder="test password only">
+
+<label for="number">Numeric field (HKM must not appear)</label>
+<input id="number" type="number" inputmode="numeric" autocomplete="off"
+       placeholder="12345">
+
+<label for="long97">97 UTF-16 units (put the cursor at the end; live skips it, details can read it)</label>
+<input id="long97" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+<label for="over4096">4097 UTF-16 units (put the cursor at the end; details must refuse it)</label>
+<textarea id="over4096" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+
+<label for="selection">Selection sample</label>
+<textarea id="selection" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+
+<label for="tokens">Protected tokens and synthetic names (put the cursor at the end)</label>
+<textarea id="tokens" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+
+<h2>Clipboard messages</h2>
+<div class="actions">
+  <button type="button" data-copy="a">Copy message A</button>
+  <button type="button" data-copy="b">Copy message B</button>
+  <button type="button" data-copy="480">Copy 480-unit message</button>
+  <button type="button" data-copy="481">Copy 481-unit message</button>
+  <button type="button" data-copy="clear">Clear clipboard</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+
+<fieldset>
+  <legend>Fixed latency phrases</legend>
+  <p>Type these exactly when running the latency protocol:</p>
+  <ul>
+    <li>English short: <code>Good morning. Where is the station?</code></li>
+    <li>English longer: <code>Good morning. Could you tell me where the nearest station is?</code></li>
+    <li>Japanese: <code>明日の会議は午後三時からです。</code></li>
+  </ul>
+  <p>Use the same keyboard, language pair, orientation and settings for every
+  measured run. Keep the line under 96 UTF-16 units.</p>
+</fieldset>
+</main>
+
+<script>
+(() => {
+  const setValue = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  };
+  setValue('long97', 'a'.repeat(97));
+  setValue('over4096', 'a'.repeat(4097));
+  setValue('selection', 'Selection sample for HKM live-translation checks.');
+  setValue('tokens',
+    'Ask @hkm_test about https://example.test, test@example.test, `code`, Zorblax and Qwintar.');
+
+  const messages = {
+    a: 'Good morning. Could you meet at nine?',
+    b: 'The train leaves at ten. See you there.'
+  };
+  const unitBase = 'This is a synthetic message for the receive card. ';
+  const units = (count) => {
+    let out = '';
+    while (out.length < count) out += unitBase;
+    return out.slice(0, count);
+  };
+
+  const status = document.getElementById('status');
+  let fallbackArea = null;
+
+  function fallbackCopy(text) {
+    try {
+      fallbackArea = fallbackArea || document.createElement('textarea');
+      fallbackArea.value = text;
+      fallbackArea.setAttribute('readonly', '');
+      fallbackArea.style.position = 'fixed';
+      fallbackArea.style.opacity = '0';
+      document.body.appendChild(fallbackArea);
+      fallbackArea.select();
+      const copied = document.execCommand('copy');
+      fallbackArea.remove();
+      return copied;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  async function copy(text, label) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch (error) {
+      copied = fallbackCopy(text);
+    }
+    if (copied) {
+      status.textContent = 'Copied ' + label + ' (' + text.length + ' UTF-16 units).';
+    } else {
+      status.textContent = 'Clipboard unavailable; select and copy ' + label + ' manually.';
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-copy]');
+    if (!button) return;
+    const kind = button.getAttribute('data-copy');
+    if (kind === 'a') copy(messages.a, 'message A');
+    else if (kind === 'b') copy(messages.b, 'message B');
+    else if (kind === '480') copy(units(480), 'the 480-unit message');
+    else if (kind === '481') copy(units(481), 'the 481-unit message');
+    else if (kind === 'clear') copy('', 'the empty clipboard');
+  });
+})();
+</script>
+</body>
+</html>

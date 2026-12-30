@@ -906,6 +906,13 @@ public final class TranslateBar implements ServiceConnection {
             ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
             if (clip != null && clip.getItemCount() > 0) copied = clip.getItemAt(0).getText();
         } catch (RuntimeException ignored) { }
+        if (copied != null && copied.length() > TranslationService.RECEIVE_LIMIT) {
+            receivedText = "";
+            receiveRevision++;
+            cancelTranslation(TranslationService.MODE_RECEIVE);
+            renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
+            return;
+        }
         String text = copied == null ? "" : copied.toString();
         if (fromListener && text.equals(receivedText)) return;
         receivedText = text;
@@ -913,10 +920,6 @@ public final class TranslateBar implements ServiceConnection {
             receiveRevision++;
             cancelTranslation(TranslationService.MODE_RECEIVE);
             renderReceive(ui("メッセージをコピーしてから開いてください", "Copy a message before opening this card"), false);
-        } else if (text.length() > TranslationService.RECEIVE_LIMIT) {
-            receiveRevision++;
-            cancelTranslation(TranslationService.MODE_RECEIVE);
-            renderReceive(ui("文が長すぎます。短い範囲をコピーしてください", "Message is too long. Copy a shorter excerpt."), false);
         } else if (text.trim().isEmpty()) {
             receiveRevision++;
             cancelTranslation(TranslationService.MODE_RECEIVE);

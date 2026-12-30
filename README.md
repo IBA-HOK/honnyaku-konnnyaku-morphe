@@ -6,14 +6,23 @@
 
 HKM Keyboard is an unofficial Android keyboard based on Gboard with a live translation bar powered by [microPLaMo](https://github.com/IBA-HOK/microPLaMo). It uses its own app ID (`jp.hkm.gboard`), so you can keep official Gboard (`com.google.android.inputmethod.latin`) installed and switch between them. The bar sits just above the keyboard candidate strip without hiding it, and the patch extends the IME's reported content and visible insets by the bar height so apps lift their input boxes above the bar too. The two-line preview is inspired by [honnyaku-konnnyaku](https://github.com/IBA-HOK/honnyaku-konnnyaku).
 
+### Trying the release candidate
+
+Choose the **Pre-release** entry in [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases) for the features below. The `latest` link still points to the stable version. This is an unofficial build. Keep a fallback keyboard enabled.
+
+- **Write in stages:** tap a translation at the end of the line, then keep typing. Only the new part is translated while the committed prefix still matches. **Undo** restores a recent translation in compatible editors, preserving your additions.
+- **Read and reply:** pin the received message to stop clipboard updates, refresh explicitly, collapse it, or use its language for your reply. A reply takes priority over a pending received translation, which can restart afterward.
+- **Check before sending:** open details or long-press the preview to read the full result. With no current result, select text or place the cursor at the end of a long line and open details for manual translation. Reverse translation is for comparison, not a guarantee of accuracy. HKM never presses Send.
+- **Personalize:** use either language menu to save or swap pairs. Settings include appearance, app-specific rules, privacy, protected names, power saving and model management.
+
 ### Install a single APK
 
 1. Use an ARM64 Android 9+ test device with at least 1 GiB free for model installation. Keep a working keyboard enabled.
 2. Download **[hkm-keyboard.apk](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest/download/hkm-keyboard.apk)** from [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest), check its hash against `SHA256SUMS`, then install it. **No companion app or manual patching is needed.** The `.mpp` is for builders only.
-3. Open **HKM Keyboard**. Set **翻訳元（入力）** (source) and **翻訳先（出力）** (target). The default target is **Japanese** on Japanese-locale devices and **English** on other devices (source: **Auto**). Choose a specific source if detection is unreliable for short words. The 53 languages and Easy Japanese use one model. Settings are saved automatically.
+3. Open **HKM Keyboard**. Set **翻訳元（入力）** (source) and **翻訳先（出力）** (target). The default pair is **Auto → English**. Choose a specific source if detection is unreliable for short words. The 53 languages and Easy Japanese use one model. Settings are saved automatically.
 4. Read the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en). If you agree, tap **モデルをダウンロード**. When the transfer starts, you can close the app. Reopen it to check for **モデルはインストール済みです。** (Installed). If needed, check storage and connectivity and tap **再試行** (Retry).
 5. Tap **Android の入力方法設定を開く** to enable **HKM Keyboard** in system settings. Return to the app and tap **キーボードを選択** to select it. Use the keyboard picker to switch back to Gboard. The gear icon on the bar reopens settings.
-6. In a notes app turn on the switch under the **Translate** label on the bar above the keyboard to enable translation. Type `こんにちは` or `bonjour` and pause. The upper line shows the original and the lower line shows the translation. The first request loads the model. When the translation appears on the bar, tap it to replace the line before the cursor. Translation mode stays on after tapping and when switching fields (turn the switch off manually to stop it). Some editors support preview only.
+6. In a notes app turn on the translation switch on the bar above the keyboard to enable translation. Type `こんにちは` or `bonjour` and pause. The upper line shows the original and the lower line shows the translation. The first request loads the model. When the translation appears on the bar, tap it to replace the line before the cursor. With the default scope, translation mode stays on after tapping and when switching fields (turn the switch off manually to stop it). Some editors support preview only.
    Tap **×** on the bar to hide it for the current field. It does not appear in fullscreen extract mode, landscape fields with too little space above the keyboard, or password/numeric fields.
 
 ### Translate a received message
@@ -28,23 +37,36 @@ HKM Keyboard is an unofficial Android keyboard based on Gboard with a live trans
 
 ### Privacy and limits
 
-- Translation is off by default. When enabled it reads the current line before the cursor, including existing text, up to 96 UTF-16 units. Longer lines, selections, passwords, numeric and no-learning (e.g. incognito) fields are skipped. URL/search bars in Chrome are included (except Incognito). Apps can mislabel fields; avoid sensitive input.
-- Received-text translation reads the clipboard when you open the card and while the card stays open (copying another message updates the translation live). The clipboard listener is removed as soon as the card closes and never runs in the background; it never writes to the clipboard. The copied text is used in memory only for the current field, up to 480 UTF-16 units. Longer messages are refused with a request to copy a shorter excerpt instead of being silently truncated. The feature makes no network requests, does not save settings and adds no Android Share action.
-- Translation runs locally. The extension does not store typing history or change the underlying keyboard's own network settings. The model installer uses the [microPLaMo releases API](https://github.com/IBA-HOK/microPLaMo/releases), preferring stable `.p3q` assets with a matching SHA-256 sidecar, falling back to prereleases. Android DownloadManager downloads the model (currently ~480 MiB); a background job verifies it before installation. Mobile data is allowed; Wi-Fi is recommended.
+- Live translation is off by default. It translates up to 96 UTF-16 units before the cursor on the current line, including existing text. After a commit it can read back up to 4096 additional units of committed prefix plus a boundary character to verify edits. The last eight bar edits are held only in memory for that input session. Manual details can read text and selections up to 4096 UTF-16 units. Longer lines, selections, passwords, numeric and no-learning (e.g. incognito) fields are skipped. URL/search bars in Chrome are included (except Incognito). Apps can mislabel fields; avoid sensitive input.
+- Received-text translation reads the clipboard when you open the card and while the card stays open with automatic updates enabled and the card unpinned. The clipboard listener is removed as soon as the card closes and never runs in the background; it never writes to the clipboard. The copied text is used in memory only for the current field, up to 480 UTF-16 units. Longer messages are refused with a request to copy a shorter excerpt instead of being silently truncated. The feature makes no network requests, does not save settings and adds no Android Share action.
+- Translation runs locally. The extension does not persist typing history or change the underlying keyboard's own network settings. The model installer uses the [microPLaMo releases API](https://github.com/IBA-HOK/microPLaMo/releases), preferring stable `.p3q` assets with a matching SHA-256 sidecar, falling back to prereleases. Android DownloadManager downloads the model (currently ~480 MiB); a background job verifies it before installation. Mobile data is allowed; Wi-Fi is recommended.
 - Experimental: APK structure and signatures are checked, not installation or runtime on a physical device. Google-dependent features, floating and split layouts may not work. Gboard's own startup signature check is disabled so the re-signed keyboard can run; Google Play Services may refuse some Google-account cloud features for the unofficial signature.
 
 ## 日本語
 
 HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力中の単語・短文を翻訳する非公式の Android キーボードです。[翻訳こんにゃく](https://github.com/IBA-HOK/honnyaku-konnnyaku) を参考に、原文と訳を2段で表示します。バーは変換候補の帯を隠さず、その上側に配置します。同時にIMEが報告するコンテンツ上端をバー分だけ上に広げるため、DiscordやMuseのようなアプリも入力欄をバーの上まで持ち上げます。バーも変換候補も隠さず両方使えます。アプリ ID は `jp.hkm.gboard` で、公式 Gboard（`com.google.android.inputmethod.latin`）とは別です。**公式版を残したまま切り替えて使えます。**
 
+### プレリリース版を試すには
+
+以下の新機能を試す場合は [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases) の **Pre-release** 表示がある版を選んでください。`latest` は引き続き正式版を指します。非公式ビルドのため、代替キーボードは有効にしておいてください。
+
+| やりたいこと | 操作 |
+| --- | --- |
+| 一文ずつ返信する | 行末で訳をタップしてから追記すると、反映済みの部分が一致する間は続きだけを翻訳します。対応する入力欄では「元に戻す」で追記を残して直前の訳を戻せます。 |
+| 相手の文を読みながら返信する | 受信カードの固定でコピーへの追従を止め、必要なときだけ更新できます。折りたたみや返信言語への反映もできます。返信翻訳を優先し、中断した受信翻訳は後からやり直します。 |
+| 訳の意味を確認する | 詳細ボタンまたは訳の長押しで全文を確認できます。逆翻訳は確認の補助であり、正確性を保証するものではありません。送信は必ず元のアプリで行います。 |
+| 長文や選択範囲を訳す | 範囲を選択するか長い行の末尾にカーソルを置き、詳細を開いて明示的に翻訳します。分割翻訳のため、文をまたぐニュアンスは確認してください。 |
+| よく使う組み合わせに戻る | 翻訳元・翻訳先のメニューから言語ペアの保存や入れ替えができます。 |
+| 自分の用途に合わせる | 設定から配色、バーの表示、アプリ別ルール、翻訳対象、固有名詞、省電力、モデル管理を変更できます。 |
+
 ### インストールする APK は1つだけ
 
 1. Android 9 以上の ARM64 テスト端末で、モデルのインストール用に 1 GiB 以上の空き容量を用意します。現在使えるキーボードは有効にしたままにしてください。
 2. [Releases](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest) から **[hkm-keyboard.apk](https://github.com/IBA-HOK/honnyaku-konnnyaku-morphe/releases/latest/download/hkm-keyboard.apk)** を取得し、`SHA256SUMS` と照合してインストールします。**補助アプリも手動パッチも不要**です。`.mpp` は自分でパッチを適用する人向けです。
-3. **HKM Keyboard** を開き、**翻訳元（入力）** と **翻訳先（出力）** を選びます。初期値は翻訳元 **自動検出**、翻訳先は日本語環境なら **日本語**・それ以外なら **英語** です。短い単語を誤判定する場合は翻訳元を指定してください。53言語と「やさしい日本語」を同じモデルで使えます。設定は自動保存されます。
+3. **HKM Keyboard** を開き、**翻訳元（入力）** と **翻訳先（出力）** を選びます。初期値は翻訳元 **自動検出**、翻訳先は **英語** です。短い単語を誤判定する場合は翻訳元を指定してください。53言語と「やさしい日本語」を同じモデルで使えます。設定は自動保存されます。
 4. [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) に同意できる場合は **モデルをダウンロード** をタップします。転送が始まれば画面を閉じてもかまいません。開き直して **モデルはインストール済みです。** と表示されれば準備完了です。失敗時は空き容量と通信を確認し **再試行** をタップしてください。
 5. **Android の入力方法設定を開く** をタップし、**HKM Keyboard** を有効にします。アプリに戻って **キーボードを選択** から HKM Keyboard を選びます。入力中はキーボード切り替えボタンで公式 Gboard に戻せます。翻訳バーの 歯車アイコンからもアプリを開けます。
-6. メモアプリなどでキーボード上のバーにある **翻訳／Translate** の文字の下にあるトグルスイッチをONにして翻訳を有効にし、`こんにちは` や `bonjour` と入力して少し待ちます。上段が原文、下段が訳です。初回はモデルの読み込みに時間がかかります。バーに訳が表示されたら、訳をタップするとカーソル直前の行を置き換えます。反映後も翻訳モードはONのままで、入力欄を移動しても自動でOFFにはなりません（OFFにするにはスイッチを手で切ります）。置換できない入力欄ではプレビューのみです。
+6. メモアプリなどでキーボード上のバーにある 翻訳スイッチをONにして翻訳を有効にし、`こんにちは` や `bonjour` と入力して少し待ちます。上段が原文、下段が訳です。初回はモデルの読み込みに時間がかかります。バーに訳が表示されたら、訳をタップするとカーソル直前の行を置き換えます。標準の保持範囲では反映後も翻訳モードはONのままで、入力欄を移動しても自動でOFFにはなりません（OFFにするにはスイッチを手で切ります）。置換できない入力欄ではプレビューのみです。
    バーの **×** でその入力欄での表示を閉じられます。全画面抽出モード、キーボード上に十分な空間がない横画面、パスワード・数値欄では表示されません。
 
 ### 受信したメッセージを翻訳する
@@ -59,9 +81,9 @@ HKM Keyboard は [microPLaMo](https://github.com/IBA-HOK/microPLaMo) で入力�
 
 ### プライバシーと制限
 
-- 翻訳は初期状態で OFF です。ON の間は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）を読み取ります。長すぎる行、選択中、パスワード、数値、学習禁止の欄（シークレットモードなど）は対象外です。ChromeのURL・検索窓も対象です（シークレットモードは除く）。入力先が種類を誤って通知する場合があるため、機密情報には使わないでください。
-- 受信文の翻訳はカードを開いたときと、カードを表示している間にクリップボードを読み取り、別の文をコピーしたら表示も更新します。監視はカードを閉じたら直ちに解除し、バックグラウンドでは行いません。クリップボードへの書き込みも行いません。コピーした文字列は現在の入力欄のメモリ内だけで使い、最大 480 UTF-16 単位です。長いメッセージは静かに切り捨てず、短い抜粋をコピーするよう案内して受け付けません。この機能で新しい通信、設定の保存、Android の共有アクションは発生しません。
-- 翻訳は端末内で実行します。翻訳機能は入力履歴を保存せず、元のキーボードの通信設定は変更しません。[microPLaMo のリリース](https://github.com/IBA-HOK/microPLaMo/releases) から `.p3q` と対応する `.sha256` を探し、正式版がなければプレリリースを使います。Android DownloadManager で取得し、バックグラウンドで SHA-256 を照合してからインストールします。現在のモデルは約 480 MiB で、モバイル回線でも取得するため Wi-Fi を推奨します。
+- ライブ翻訳は初期状態で OFF です。対象は既存の文字を含むカーソル直前の現在行（最大 UTF-16 96 単位）です。反映後は照合のため、反映済みの部分（最大 4096 単位）と境界確認の1単位も読み取ることがあります。バーの取り消し用に直近8回分を現在の入力セッションのメモリ内だけに保持します。詳細画面では明示操作で長文・選択範囲（最大 4096 単位）も読み取ります。ライブ翻訳では長すぎる行、選択中、パスワード、数値、学習禁止の欄（シークレットモードなど）は対象外です。ChromeのURL・検索窓も対象です（シークレットモードは除く）。入力先が種類を誤って通知する場合があるため、機密情報には使わないでください。
+- 受信文の翻訳はカードを開いたときと、自動更新が有効で固定していないカードを表示している間にクリップボードを読み取り、別の文をコピーしたら表示も更新します。監視はカードを閉じたら直ちに解除し、バックグラウンドでは行いません。クリップボードへの書き込みも行いません。コピーした文字列は現在の入力欄のメモリ内だけで使い、最大 480 UTF-16 単位です。長いメッセージは静かに切り捨てず、短い抜粋をコピーするよう案内して受け付けません。この機能で新しい通信、設定の保存、Android の共有アクションは発生しません。
+- 翻訳は端末内で実行します。翻訳機能は入力履歴を永続保存せず、元のキーボードの通信設定は変更しません。[microPLaMo のリリース](https://github.com/IBA-HOK/microPLaMo/releases) から `.p3q` と対応する `.sha256` を探し、正式版がなければプレリリースを使います。Android DownloadManager で取得し、バックグラウンドで SHA-256 を照合してからインストールします。現在のモデルは約 480 MiB で、モバイル回線でも取得するため Wi-Fi を推奨します。
 - 実験版です。APK の構造と署名は検証していますが、実機でのインストール・動作は未検証です。Google 連携機能、フローティング・分割表示は動作しない可能性があります。非公式署名で起動できるよう Gboard 本体の自己署名チェックは無効化します。そのため署名を検証する Google 関連のクラウド機能は利用できない場合があります。
 
 ## Build and verify / ビルドと検証
@@ -106,7 +128,7 @@ qemu-aarch64 -cpu cortex-a53 build/native/i8mm-kernel-test NEON
 
 This synthetic test checks bit equality across the kernels, including odd worker slices. QEMU verifies dispatch and correctness, not performance. / このテストは各カーネルの演算結果・端数処理の一致を確認します。QEMU では性能を評価しません。
 
-After enabling both keyboards on a USB debugging device, run `./tests/device.sh` to verify separate UIDs and IME registrations without changing device settings. / USB デバッグ端末で両キーボードを有効にした後、`./tests/device.sh` で UID が異なることと入力方法の登録を確認できます。端末設定は変更しません。
+After enabling both keyboards on a USB debugging device, run `./tests/device.sh` to verify separate UIDs and IME registrations without changing device settings. / USB デバッグ端末で両キーボードを有効にした後、`./tests/device.sh` で UID が異なることと入力方法の登録を確認できます。端末設定は変更しません。実機での回帰試験、速度測定、撮影の手順は [Android device testing / 実機テスト](docs/device-test.md) を参照してください。
 
 Run **Actions → Android release → Run workflow** on `main` (public or private repositories). With no options it uploads unsigned artifacts. Enable `sign` to get a signed APK artifact without a release, or supply a new `vMAJOR.MINOR.PATCH` tag to sign and publish a GitHub release. The separate signing job uses `GBOARD_KEYSTORE_B64` and `GBOARD_KEYSTORE_PASSWORD` (PKCS#12, alias `release`) and never runs on pull requests. Keep the same key for updates and back it up securely. / 公開・非公開どちらのリポジトリでも `main` から手動実行できます。オプションなしでは未署名APKを、`sign` を有効にするとリリースを作らずに署名済みAPKを出力します。タグを指定すると署名してGitHubリリースを公開します。
 

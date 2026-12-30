@@ -631,6 +631,7 @@ final class ReceiveCard {
 
         pinBtn.setTextOn(ui("固定中", "Pinned", ja));
         pinBtn.setTextOff(ui("固定", "Pin", ja));
+        pinBtn.setText(pinBtn.isChecked() ? pinBtn.getTextOn() : pinBtn.getTextOff());
         pinBtn.setContentDescription(ui("受信内容を固定", "Pin received message", ja));
 
         collapseBtn.setText(collapsed
