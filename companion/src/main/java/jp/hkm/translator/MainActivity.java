@@ -64,6 +64,13 @@ public final class MainActivity extends Activity {
     private boolean statusRendered;
     private boolean renderedJaUi;
     private boolean uiBuilt;
+    // Last position pushed into each spinner from LanguageSettings. Callbacks
+    // reporting one of these positions are not user edits and must not save,
+    // otherwise delayed callbacks could write values the keyboard bar has since
+    // changed (the bar and this screen share the same preference file).
+    private int syncedSourceIndex;
+    private int syncedTargetIndex;
+    private boolean syncingLanguageSpinners;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,6 +98,7 @@ public final class MainActivity extends Activity {
         if (!uiBuilt) {
             buildUi();
         }
+        syncLanguageSpinners();
         Models.kick(this);
         handler.removeCallbacks(poller);
         handler.post(poller);
@@ -270,38 +278,63 @@ public final class MainActivity extends Activity {
         targetSpinner.setAdapter(targetAdapter);
         add(targetSpinner, 4);
 
-        sourceSpinner.setSelection(
-            Languages.sourceIndex(LanguageSettings.source(this)), false);
-        targetSpinner.setSelection(
-            Languages.targetIndex(LanguageSettings.target(this)), false);
+        syncedSourceIndex = Languages.sourceIndex(LanguageSettings.source(this));
+        syncedTargetIndex = Languages.targetIndex(LanguageSettings.target(this));
+        sourceSpinner.setSelection(syncedSourceIndex, false);
+        targetSpinner.setSelection(syncedTargetIndex, false);
 
-        AdapterView.OnItemSelectedListener listener = new AdapterView.OnItemSelectedListener() {
+        sourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                saveLanguages();
+                if (syncingLanguageSpinners || position == syncedSourceIndex) {
+                    return;
+                }
+                syncedSourceIndex = position;
+                LanguageSettings.saveSource(MainActivity.this,
+                    Languages.sourceCodeAt(position));
             }
 
             @Override
             public void onNothingSelected(AdapterView<?> parent) {
                 // Keep the persisted selection.
             }
-        };
-        sourceSpinner.setOnItemSelectedListener(listener);
-        targetSpinner.setOnItemSelectedListener(listener);
+        });
+        targetSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (syncingLanguageSpinners || position == syncedTargetIndex) {
+                    return;
+                }
+                syncedTargetIndex = position;
+                LanguageSettings.saveTarget(MainActivity.this,
+                    Languages.targetCodeAt(position));
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+                // Keep the persisted selection.
+            }
+        });
 
         add(text(
             ui("「自動検出」は入力された文字から翻訳元の言語を判定します。翻訳先に「自動」は選べません。", "\"Auto\" detects the source language from typed text. Target language cannot be \"Auto\"."),
             12, false, COLOR_MUTED), 6);
     }
 
-    private void saveLanguages() {
+    /** Re-reads both persisted languages into the spinners after a resume. */
+    private void syncLanguageSpinners() {
         if (sourceSpinner == null || targetSpinner == null) {
             return;
         }
-        LanguageSettings.save(
-            this,
-            Languages.sourceCodeAt(sourceSpinner.getSelectedItemPosition()),
-            Languages.targetCodeAt(targetSpinner.getSelectedItemPosition()));
+        syncingLanguageSpinners = true;
+        try {
+            syncedSourceIndex = Languages.sourceIndex(LanguageSettings.source(this));
+            syncedTargetIndex = Languages.targetIndex(LanguageSettings.target(this));
+            sourceSpinner.setSelection(syncedSourceIndex, false);
+            targetSpinner.setSelection(syncedTargetIndex, false);
+        } finally {
+            syncingLanguageSpinners = false;
+        }
     }
 
     private void refresh() {

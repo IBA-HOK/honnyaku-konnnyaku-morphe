@@ -1,11 +1,17 @@
 --- a/engine/plamo3_nano.cpp
 +++ b/engine/plamo3_nano.cpp
-@@ -44,3 +44,3 @@
+@@ -42,7 +42,7 @@
+ #endif
+
  // Linux/Android AArch64 exposes per-process CPU capabilities through auxv.
 -// Never enable dotprod globally: only this isolated kernel may contain SDOT.
 +// Keep optional ARM extensions in isolated target-specific kernels.
  #if defined(__linux__) && defined(__aarch64__)
-@@ -54,2 +54,7 @@
+ #include <sys/auxv.h>
+ #include <asm/hwcap.h>
+@@ -52,6 +52,11 @@
+ #define PLAMO3_RUNTIME_DOTPROD 1
+ #if defined(__clang__)
  #define PLAMO3_DOTPROD_ATTR __attribute__((target("dotprod"), noinline))
 +// The shipped Android engine uses Clang from the pinned NDK.
 +#define PLAMO3_I8MM_ATTR __attribute__((target("i8mm"), noinline))
@@ -13,7 +19,11 @@
 +#define HWCAP2_I8MM (1UL << 13)
 +#endif
  #elif defined(__GNUC__)
-@@ -213,2 +218,9 @@
+ #define PLAMO3_DOTPROD_ATTR __attribute__((target("+dotprod"), noinline))
+ #endif
+@@ -211,6 +216,13 @@
+     return sumf;
+ }
  #endif
 +#if defined(PLAMO3_I8MM_ATTR)
 +static bool cpu_has_i8mm() {
@@ -23,7 +33,11 @@
 +#include "hkm_i8mm.h"
 +#endif
  #if defined(__aarch64__) && defined(__ARM_NEON)
-@@ -450,2 +462,10 @@
+ static float dot_q4_0_q8_neon(const uint8_t* wrow, const ActQ8& act, int cols) {
+     int nb = cols / 32;
+@@ -448,6 +460,14 @@
+         int r0 = (j.rows * tid) / nt;
+         int r1 = (j.rows * (tid + 1)) / nt;
          if (j.qtype == QT_Q4_0) {
 +#if defined(PLAMO3_I8MM_ATTR)
 +            if (cpu_has_i8mm()) {
@@ -34,7 +48,19 @@
 +            }
 +#endif
              for (int r = r0; r < r1; ++r)
-@@ -849,4 +869,14 @@
+                 j.out[r] = dot_q4_0_q8(j.w + (size_t)r * j.rb, *j.act, j.cols);
+         } else if (j.qtype == QT_Q3_0) {
+@@ -835,6 +855,7 @@
+     std::vector<LayerWeights> layers;
+
+     int max_ctx = 2048;
++    int last_stop_reason = -1;
+     std::vector<LayerKV> kv;
+     size_t kv_bytes = 0;
+
+@@ -847,8 +868,18 @@
+     std::vector<float> x, h, qkv, attn_out, mlp_h, mlp_act, logits, scores;
+     ActQ8 act_q8;
 
 +    // Only the constant template, never IDs from user input. Reuse the existing
 +    // causal KV slots only if no layer can wrap within the context window.
@@ -49,12 +75,18 @@
 +            rope_sin[kind].resize(dh);
 +        }
          inv_freq_local.resize(dh);
-@@ -872,3 +902,3 @@
+         inv_freq_full.resize(dh);
+         for (int i = 0; i < dh; ++i) {
+@@ -870,14 +901,22 @@
+         yarn_conc = 0.1f * logf(hdr.rope_yarn_factor) + 1.0f;
+     }
 
 -    inline void apply_rope(float* v, int pos, bool is_full) const {
 +    void prepare_rope(int pos, bool is_full) {
          int dh = (int)hdr.head_dim / 2;
-@@ -878,4 +908,12 @@
+         const float* invf = is_full ? inv_freq_full.data() : inv_freq_local.data();
+         float conc = is_full ? yarn_conc : 1.0f;
+         for (int i = 0; i < dh; ++i) {
              float ang = (float)pos * invf[i];
 -            float c = cosf(ang) * conc;
 -            float s = sinf(ang) * conc;
@@ -69,13 +101,21 @@
 +            float c = rope_cos[is_full][i];
 +            float s = rope_sin[is_full][i];
              float x1 = v[i];
-@@ -900,2 +938,5 @@
+             float x2 = v[i + dh];
+             v[i]      = x1 * c - x2 * s;
+@@ -898,6 +937,9 @@
+         dequant_row(embed_w + (size_t)token_id * emb_rb, x.data(), H, hdr.qtype_embed);
+
          // 2. Transformer layers
 +        // Identical for all Q/K heads and layers of each attention kind.
 +        prepare_rope(pos, false);
 +        prepare_rope(pos, true);
          for (uint32_t l = 0; l < hdr.num_layers; ++l) {
-@@ -918,6 +959,6 @@
+             const auto& lw = layers[l];
+             auto& lkv = kv[l];
+@@ -916,10 +958,10 @@
+             // Q/K RMSNorm + RoPE
+             for (int hd = 0; hd < NH; ++hd) {
                  rms_norm(q_ptr + hd * HD, lw.q_norm, q_ptr + hd * HD, HD, hdr.rms_norm_eps);
 -                apply_rope(q_ptr + hd * HD, pos, lkv.is_full);
 +                apply_rope(q_ptr + hd * HD, lkv.is_full);
@@ -84,19 +124,49 @@
 -            apply_rope(k_ptr, pos, lkv.is_full);
 +            apply_rope(k_ptr, lkv.is_full);
 
-@@ -996,2 +1037,5 @@
+             // Store quantized K, V into ring buffer
+             int slot = pos % lkv.capacity;
+@@ -994,6 +1036,9 @@
+
+ extern "C" const char* plamo3_cpu_kernel(void) {
  #if defined(PLAMO3_RUNTIME_DOTPROD)
 +#if defined(PLAMO3_I8MM_ATTR)
 +    if (cpu_has_i8mm()) return "I8MM";
 +#endif
      return cpu_has_dotprod() ? "SDOT" : "NEON";
-@@ -1114,2 +1158,5 @@
+ #elif defined(__aarch64__) && defined(__ARM_NEON)
+     return "NEON";
+@@ -1096,6 +1141,10 @@
+     delete ctx;
+ }
+
++extern "C" int plamo3_last_stop_reason(const Plamo3Ctx* ctx) {
++    return ctx ? ctx->last_stop_reason : -1;
++}
++
+ extern "C" int plamo3_translate(
+     Plamo3Ctx* ctx,
+     const char* text,
+@@ -1112,6 +1161,9 @@
+     if (!ctx || !text || !tgt_lang) return -1;
+     // Build exact PFML3 translation prompt
      std::string prompt = "<|plamo:bos|><|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input";
 +    if (ctx->template_ids.empty() && ctx->hdr.window_size >= (uint32_t)ctx->max_ctx) {
 +        ctx->tok.encode(prompt, ctx->template_ids);
 +    }
      if (src_lang && src_lang[0]) {
-@@ -1133,4 +1180,8 @@
+         prompt += "<|plamo:key|>lang<|plamo:val|>";
+         prompt += src_lang;
+@@ -1128,18 +1180,27 @@
+
+     std::vector<int32_t> ids;
+     ctx->tok.encode(prompt, ids);
+-    if ((int)ids.size() >= ctx->max_ctx - 2) return -2;
++    if ((int)ids.size() >= ctx->max_ctx - 2) {
++        ctx->last_stop_reason = -1;
++        return -2;
++    }
+
      double t0 = now_ms();
 -    int pos = 0;
 -    for (size_t i = 0; i < ids.size(); ++i) {
@@ -107,12 +177,262 @@
 +    ctx->template_ready = false;
 +    for (size_t i = pos; i < ids.size(); ++i) {
          bool last = (i + 1 == ids.size());
-@@ -1138,2 +1189,3 @@
+         ctx->forward_token(ids[i], pos++, last);
      }
 +    ctx->template_ready = matches;
      double t1 = now_ms();
-@@ -1159,3 +1211,3 @@
+
+     std::string result;
+     int gen = 0;
++    int stop_reason = PLAMO3_STOP_LIMIT;
+     if (max_new_tokens <= 0) max_new_tokens = ctx->max_ctx - pos;
+     if (pos + max_new_tokens > ctx->max_ctx) max_new_tokens = ctx->max_ctx - pos;
+
+@@ -1154,16 +1215,21 @@
+         if (next_id == (int32_t)ctx->hdr.tag_id ||
+             next_id == (int32_t)ctx->hdr.eos_id ||
+             next_id == (int32_t)ctx->hdr.bos_id) {
++            stop_reason = PLAMO3_STOP_EOS;
+             break;
+         }
          std::string piece = ctx->tok.decode_token(next_id);
 -        result += piece;
 +        if (out_buf && out_buf_cap > 0) result += piece;
          gen++;
+-        if (cb && cb(piece.c_str(), user_data) != 0) break;
++        if (cb && cb(piece.c_str(), user_data) != 0) {
++            stop_reason = PLAMO3_STOP_CALLBACK;
++            break;
++        }
+         if (step + 1 < max_new_tokens) {
+             ctx->forward_token(next_id, pos++, true);
+         }
+     }
++    ctx->last_stop_reason = stop_reason;
+     double t2 = now_ms();
+
+     if (out_buf && out_buf_cap > 0) {
+--- a/engine/plamo3_nano.h
++++ b/engine/plamo3_nano.h
+@@ -59,6 +59,14 @@
+     Plamo3Stats* stats
+ );
+
++/* Why the last plamo3_translate() on ctx stopped. */
++#define PLAMO3_STOP_EOS       0
++#define PLAMO3_STOP_LIMIT     1
++#define PLAMO3_STOP_CALLBACK  2
++
++/* Returns PLAMO3_STOP_*, or -1 before a successful call. */
++int plamo3_last_stop_reason(const Plamo3Ctx* ctx);
++
+ int plamo3_convert_safetensors(
+     const char* safetensors_path,
+     const char* tokenizer_jsonl_path,
+--- a/android_app/app/src/main/cpp/plamo3_jni.cpp
++++ b/android_app/app/src/main/cpp/plamo3_jni.cpp
+@@ -3,19 +3,144 @@
+ #include <string>
+ #include "plamo3_nano.h"
+
++/* Decode one UTF-8 code point. Returns its byte length, 0 when the input ends
++ * inside a sequence, or -1 for malformed/overlong UTF-8. */
++static int jni_utf8_next(const unsigned char* s, size_t n, uint32_t* cp) {
++    if (n == 0) return 0;
++    unsigned char b0 = s[0];
++    if (b0 < 0x80) {
++        *cp = b0;
++        return 1;
++    }
++    int need;
++    uint32_t value;
++    if (b0 >= 0xC2 && b0 <= 0xDF) {
++        need = 1;
++        value = b0 & 0x1F;
++    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
++        need = 2;
++        value = b0 & 0x0F;
++    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
++        need = 3;
++        value = b0 & 0x07;
++    } else {
++        return -1;
++    }
++    if (n < (size_t)need + 1) return 0;
++    for (int i = 1; i <= need; ++i) {
++        if ((s[i] & 0xC0) != 0x80) return -1;
++        value = (value << 6) | (s[i] & 0x3F);
++    }
++    if ((need == 2 && value < 0x800) ||
++        (need == 3 && value < 0x10000) ||
++        value > 0x10FFFF ||
++        (value >= 0xD800 && value <= 0xDFFF)) {
++        return -1;
++    }
++    *cp = value;
++    return need + 1;
++}
++
++static void jni_utf16_append(std::u16string& out, uint32_t cp) {
++    if (cp <= 0xFFFF) {
++        out.push_back((char16_t)cp);
++    } else {
++        cp -= 0x10000;
++        out.push_back((char16_t)(0xD800 + (cp >> 10)));
++        out.push_back((char16_t)(0xDC00 + (cp & 0x3FF)));
++    }
++}
++
++static void jni_utf8_append(std::string& out, uint32_t cp) {
++    if (cp <= 0x7F) {
++        out.push_back((char)cp);
++    } else if (cp <= 0x7FF) {
++        out.push_back((char)(0xC0 | (cp >> 6)));
++        out.push_back((char)(0x80 | (cp & 0x3F)));
++    } else if (cp <= 0xFFFF) {
++        out.push_back((char)(0xE0 | (cp >> 12)));
++        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
++        out.push_back((char)(0x80 | (cp & 0x3F)));
++    } else {
++        out.push_back((char)(0xF0 | (cp >> 18)));
++        out.push_back((char)(0x80 | ((cp >> 12) & 0x3F)));
++        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
++        out.push_back((char)(0x80 | (cp & 0x3F)));
++    }
++}
++
++/* Convert a Java UTF-16 string to standard UTF-8 instead of JNI's modified
++ * UTF-8, so supplementary characters reach the tokenizer as one code point. */
++static bool jni_jstring_to_utf8(JNIEnv* env, jstring s, std::string& out) {
++    out.clear();
++    if (!s) return true;
++    const jsize n = env->GetStringLength(s);
++    const jchar* chars = env->GetStringChars(s, nullptr);
++    if (!chars) return false;
++    out.reserve((size_t)n);
++    for (jsize i = 0; i < n; ++i) {
++        uint32_t cp = chars[i];
++        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < n &&
++            chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
++            cp = 0x10000 + ((cp - 0xD800) << 10) + (chars[++i] - 0xDC00);
++        } else if (cp >= 0xD800 && cp <= 0xDFFF) {
++            cp = 0xFFFD;
++        }
++        jni_utf8_append(out, cp);
++    }
++    env->ReleaseStringChars(s, chars);
++    return true;
++}
++
+ struct JniStreamCtx {
+     JNIEnv*   env;
+     jobject   callback;
+     jmethodID onToken;
++    std::string pending;
++    bool aborted;
++    bool invalid;
+ };
+
+ static int jni_token_cb(const char* utf8_piece, void* ud) {
+     auto* sc = (JniStreamCtx*)ud;
+-    if (!sc->callback || !sc->onToken) return 0;
+-    jstring jpiece = sc->env->NewStringUTF(utf8_piece);
++    if (!utf8_piece || !sc->callback || !sc->onToken) return 0;
++    sc->pending.append(utf8_piece);
++    std::u16string utf16;
++    const unsigned char* bytes =
++        reinterpret_cast<const unsigned char*>(sc->pending.data());
++    const size_t size = sc->pending.size();
++    size_t consumed = 0;
++    while (consumed < size) {
++        uint32_t cp = 0;
++        int n = jni_utf8_next(bytes + consumed, size - consumed, &cp);
++        if (n == 0) break; // Wait for the rest of a split code point.
++        if (n < 0) {
++            sc->invalid = true;
++            sc->pending.clear();
++            return 1;
++        }
++        jni_utf16_append(utf16, cp);
++        consumed += (size_t)n;
++    }
++    sc->pending.erase(0, consumed);
++    if (utf16.empty()) return 0;
++    jstring jpiece = sc->env->NewString(
++        reinterpret_cast<const jchar*>(utf16.data()), (jsize)utf16.size());
++    if (!jpiece) {
++        sc->invalid = true;
++        return 1;
++    }
+     jboolean stop = sc->env->CallBooleanMethod(sc->callback, sc->onToken, jpiece);
+     sc->env->DeleteLocalRef(jpiece);
+-    return stop ? 1 : 0;
++    if (sc->env->ExceptionCheck()) {
++        sc->invalid = true;
++        return 1;
++    }
++    if (stop) {
++        sc->aborted = true;
++        return 1;
++    }
++    return 0;
+ }
+
+ struct JniProgCtx {
+@@ -89,16 +214,24 @@
+     auto* ctx = (Plamo3Ctx*)(uintptr_t)handle;
+     if (!ctx) return env->NewStringUTF("ERR: model not loaded");
+
+-    const char* text = env->GetStringUTFChars(jtext, nullptr);
+-    const char* src  = jsrc  ? env->GetStringUTFChars(jsrc, nullptr)  : "";
+-    const char* tgt  = env->GetStringUTFChars(jtgt, nullptr);
+-    const char* form = jform ? env->GetStringUTFChars(jform, nullptr) : "";
++    std::string text_buf, src_buf, tgt_buf, form_buf;
++    if (!jni_jstring_to_utf8(env, jtext, text_buf) ||
++        !jni_jstring_to_utf8(env, jsrc,  src_buf) ||
++        !jni_jstring_to_utf8(env, jtgt,  tgt_buf) ||
++        !jni_jstring_to_utf8(env, jform, form_buf)) {
++        return nullptr;
++    }
++    const char* text = text_buf.c_str();
++    const char* src  = src_buf.c_str();
++    const char* tgt  = tgt_buf.c_str();
++    const char* form = form_buf.c_str();
+
+-    JniStreamCtx sc{env, callback, nullptr};
++    JniStreamCtx sc{env, callback, nullptr, std::string(), false, false};
+     if (callback) {
+         jclass cls = env->GetObjectClass(callback);
+         sc.onToken = env->GetMethodID(cls, "onToken", "(Ljava/lang/String;)Z");
+         env->DeleteLocalRef(cls);
++        if (env->ExceptionCheck()) return nullptr;
+     }
+
+     Plamo3Stats st{};
+@@ -108,14 +241,22 @@
+         nullptr, 0, &st
+     );
+
+-    env->ReleaseStringUTFChars(jtext, text);
+-    if (jsrc)  env->ReleaseStringUTFChars(jsrc, src);
+-    env->ReleaseStringUTFChars(jtgt, tgt);
+-    if (jform) env->ReleaseStringUTFChars(jform, form);
++    if (env->ExceptionCheck()) return nullptr;
++
++    const int stop_reason = plamo3_last_stop_reason(ctx);
++    bool invalid_utf8 = sc.invalid;
++    if (callback && !sc.aborted && !sc.invalid && !sc.pending.empty()) {
++        invalid_utf8 = true; // Natural end left an incomplete code point.
++    }
++    const bool truncated = rc >= 0 && stop_reason == PLAMO3_STOP_LIMIT;
+
+     char summary[256];
+     if (rc < 0) {
+         snprintf(summary, sizeof(summary), "ERROR(%d)", rc);
++    } else if (invalid_utf8) {
++        snprintf(summary, sizeof(summary), "ERROR(INVALID_UTF8)");
++    } else if (truncated) {
++        snprintf(summary, sizeof(summary), "ERROR(TRUNCATED)");
+     } else {
+         snprintf(summary, sizeof(summary),
+             "prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s) | model=%.1f MiB | KV=%.1f MiB",

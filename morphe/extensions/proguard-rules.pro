@@ -9,7 +9,7 @@
 -keep class jp.hkm.bridge.TranslateBar {
     public static void show(android.inputmethodservice.InputMethodService);
     public static void hide(android.inputmethodservice.InputMethodService);
-    public static void onStartInput(android.inputmethodservice.InputMethodService);
+    public static void onStartInput(android.inputmethodservice.InputMethodService, android.view.inputmethod.EditorInfo, boolean);
     public static void onInsets(android.inputmethodservice.InputMethodService, android.inputmethodservice.InputMethodService$Insets);
 }
 

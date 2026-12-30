@@ -15,7 +15,10 @@ public final class Plamo3Native {
     }
 
     public interface TokenCallback {
-        /** Return true to abort generation early. */
+        /**
+         * Receives complete text: byte-level token fragments are buffered by the
+         * native layer before this callback runs. Return true to abort early.
+         */
         boolean onToken(String piece);
     }
 
@@ -33,6 +36,10 @@ public final class Plamo3Native {
         String outP3qPath,
         ProgressCallback callback
     );
+    /**
+     * Returns a human-readable summary. A decode that reaches its token budget
+     * without EOS is reported as {@code ERROR(TRUNCATED)} instead of success.
+     */
     public static native String nativeTranslate(
         long handle,
         String text,

@@ -2,6 +2,7 @@
 # Exercise Morphe against an artificial IME; no Gboard code or device required.
 set -euo pipefail
 cli=$(realpath "${1:?pass Morphe Desktop all.jar}")
+tests=$(realpath "$(dirname "$0")")
 mpp=$(realpath "${2:?pass compiled .mpp}")
 bt=${ANDROID_HOME:?}/build-tools/${BUILD_TOOLS:-36.0.0}
 android=$ANDROID_HOME/platforms/android-35/android.jar
@@ -61,11 +62,11 @@ java -jar "$cli" patch -p "$mpp" --unsigned -o patched.apk ime.apk
 unzip -q patched.apk 'classes*.dex'
 "$bt/dexdump" -d classes*.dex > disassembly.txt
 "$bt/aapt2" dump xmltree patched.apk --file AndroidManifest.xml > manifest.txt
-python3 - <<'PY'
+PYTHONPATH="$tests" python3 -B - <<'PY'
 from pathlib import Path
+from ime_hooks import check_hooks
 lines = Path('disassembly.txt').read_text().splitlines()
-for method in ['show', 'hide', 'onStartInput', 'onInsets']:
-    assert any('invoke-static' in l and 'TranslateBar' in l and method in l for l in lines), method
+check_hooks(lines, 'Lcom/android/inputmethod/latin/Base;')
 import re
 insets_invokes = [l for l in lines if 'TranslateBar;.onInsets' in l and 'invoke-static' in l]
 assert insets_invokes

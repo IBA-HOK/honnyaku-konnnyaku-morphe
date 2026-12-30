@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 from zipfile import ZIP_STORED, ZipFile
+sys.dont_write_bytecode = True
+from ime_hooks import check_hooks
 
 stock, patched = sys.argv[1:]
 bt = os.environ['ANDROID_HOME'] + '/build-tools/36.0.0/'
@@ -64,13 +66,16 @@ with tempfile.TemporaryDirectory() as tmp:
         names = [n for n in apk.namelist() if re.fullmatch(r'classes\d*\.dex', n)]
         apk.extractall(tmp, members=names)
     on_insets_calls = 0
-    lifecycle = set()
+    checked_ime = False
     for name in names:
         raw = open(os.path.join(tmp, name), 'rb').read()
         if b'Lmoa;' not in raw and b'Ljp/hkm/bridge/TranslateBar;' not in raw:
             continue
         lines = subprocess.check_output([bt + 'dexdump', '-d', os.path.join(tmp, name)],
                                         text=True, errors='replace').splitlines()
+        if any("Class descriptor" in line and "'Lmoa;'" in line for line in lines):
+            check_hooks(lines, 'Lmoa;')
+            checked_ime = True
         in_insets = False
         for i, line in enumerate(lines):
             if "name          : 'onComputeInsets'" in line:
@@ -86,8 +91,5 @@ with tempfile.TemporaryDirectory() as tmp:
                 aa = int(parts[1][2:4], 16)
                 assert parts[1][:2] == '77' and aa == 2, invs[0]
                 on_insets_calls += 1
-            for method in ('show', 'onStartInput', 'hide', 'onInsets'):
-                if f'TranslateBar;.{method}:' in line and 'invoke-static' in line:
-                    lifecycle.add(method)
-    assert lifecycle == {'show', 'onStartInput', 'hide', 'onInsets'}, lifecycle
+    assert checked_ime and on_insets_calls > 0
 print(f'Verified standalone identity, runtime, JNI, and {on_insets_calls} insets exit hooks')

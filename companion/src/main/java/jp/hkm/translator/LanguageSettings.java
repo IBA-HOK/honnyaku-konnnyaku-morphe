@@ -51,6 +51,20 @@ public final class LanguageSettings {
             .apply();
     }
 
+    /** Persists only the source language, leaving the target untouched. */
+    public static void saveSource(Context context, String source) {
+        prefs(context).edit()
+            .putString(KEY_SOURCE, Languages.normalizeSource(source))
+            .apply();
+    }
+
+    /** Persists only the target language, leaving the source untouched. */
+    public static void saveTarget(Context context, String target) {
+        prefs(context).edit()
+            .putString(KEY_TARGET, Languages.normalizeTarget(target))
+            .apply();
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }

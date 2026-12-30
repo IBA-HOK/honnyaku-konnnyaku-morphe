@@ -5,6 +5,7 @@ public final class Plamo3Native {
     public interface TokenCallback { boolean onToken(String piece); }
     public static int opens, decodes, openedThreads;
     public static Runnable onOpen, onToken;
+    public static boolean truncated;
 
     public static long nativeOpen(String path, int context, int threads) {
         openedThreads = threads;
@@ -22,6 +23,6 @@ public final class Plamo3Native {
             onToken.run();
             callback.onToken("!");
         }
-        return "OK";
+        return truncated ? "ERROR(TRUNCATED)" : "OK";
     }
 }

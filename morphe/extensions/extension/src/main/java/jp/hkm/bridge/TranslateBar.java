@@ -14,6 +14,8 @@ import android.view.inputmethod.*;
 import android.widget.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import jp.hkm.translator.LanguageSettings;
 import jp.hkm.translator.Languages;
@@ -60,7 +62,12 @@ public final class TranslateBar implements ServiceConnection {
     private int overlayTop, overlayWidth, overlayBarH;
     private int tickCount;
     private Messenger remote;
-    private int revision;
+    private volatile int revision;
+    // READS is shared across bar instances, so the outstanding-read limit must be too.
+    private static final AtomicBoolean readPending = new AtomicBoolean();
+    private final String editorPackage;
+    private final int editorField;
+    private final AtomicInteger readEpoch = new AtomicInteger();
     private String source = "", result = "";
     private InputConnection connection;
     private ReceiveCard receiveCard;
@@ -77,9 +84,31 @@ public final class TranslateBar implements ServiceConnection {
         return info != null && Source.isSupportedInputType(info.inputType, info.imeOptions);
     }
 
-    /** Hooked into onStartInputView. A new field clears any manual dismissal. Never throws into the IME. */
-    public static void onStartInput(InputMethodService ime) {
+    /**
+     * Hooked into onStartInputView. A new field clears any manual dismissal; a same-editor
+     * restart keeps the bar, its dismissal state and any open receive card. Never throws into the IME.
+     */
+    public static void onStartInput(InputMethodService ime, EditorInfo info, boolean restarting) {
         try {
+            if (ime == null) return;
+            if (preserveOnRestart(restarting, active != null && active.ime == ime)) {
+                // Same-editor restart: preserve the current bar and card. A new field arrives
+                // with restarting=false, which disposes the old card before showing the new bar.
+                if (allowed(info) && active.editorField == info.fieldId
+                        && java.util.Objects.equals(active.editorPackage, info.packageName)) {
+                    active.readEpoch.incrementAndGet();
+                    if (active.receiveCard != null) active.receivedIn = ime.getCurrentInputConnection();
+                    return;
+                }
+                hide(ime);
+                if (allowed(info)) show(ime);
+                return;
+            }
+            if (restarting) {
+                // Same-editor restart with no live bar: keep a manual dismissal intact.
+                if (!dismissed) show(ime);
+                return;
+            }
             dismissed = false;
             if (active != null) hide(active.ime);
             show(ime);
@@ -87,6 +116,11 @@ public final class TranslateBar implements ServiceConnection {
             Log.w(TAG, "onStartInput failed", t);
             active = null;
         }
+    }
+
+    /** A same-editor restart keeps state; a new field must dispose the old bar and card. */
+    static boolean preserveOnRestart(boolean restarting, boolean sameImeActive) {
+        return restarting && sameImeActive;
     }
 
     /** Hooked at every return of onComputeInsets: extend reported insets by bar height. No window ops here. */
@@ -132,6 +166,9 @@ public final class TranslateBar implements ServiceConnection {
 
     private TranslateBar(InputMethodService ime) {
         this.ime = ime;
+        EditorInfo editor = ime.getCurrentInputEditorInfo();
+        editorPackage = editor.packageName;
+        editorField = editor.fieldId;
         this.wm = (WindowManager) ime.getSystemService(Context.WINDOW_SERVICE);
 
 
@@ -671,6 +708,7 @@ public final class TranslateBar implements ServiceConnection {
 
     private void resetDraft() {
         main.removeCallbacks(pollRunnable);
+        readEpoch.incrementAndGet();
         revision++;
         connection = null;
         source = result = "";
@@ -888,9 +926,9 @@ public final class TranslateBar implements ServiceConnection {
         preview.setText(ui("切断 • タップで再接続", "Disconnected • Tap to retry"));
     }
 
-    private static String readLine(InputConnection ic) {
+    private String readLine(InputConnection ic, int epoch, int generation) {
         CharSequence selected = ic.getSelectedText(0);
-        if (selected != null && selected.length() > 0) return "";
+        if ((selected != null && selected.length() > 0) || !readCurrent(epoch, generation)) return "";
         return Source.line(ic.getTextBeforeCursor(Source.LIMIT + 1, 0));
     }
 
@@ -906,20 +944,40 @@ public final class TranslateBar implements ServiceConnection {
                 return;
             }
             final int generation = revision;
+            final int epoch = readEpoch.get();
             final InputConnection icRef = ic;
-            READS.execute(() -> {
-                String next = "";
-                try { next = readLine(icRef); } catch (Throwable ignored) { }
-                final String line = next;
-                main.post(() -> {
-                    if (!draftActive() || generation != revision) return;
-                    if (icRef != ime.getCurrentInputConnection() || !allowed(ime.getCurrentInputEditorInfo())) return;
-                    update(icRef, line);
+            // At most one read may be queued or running. Polls that arrive while a read is
+            // outstanding are dropped instead of growing an unbounded work queue.
+            if (readPending.compareAndSet(false, true)) {
+                READS.execute(() -> {
+                    try {
+                        // A queued read must not touch the editor after stop/restart/supersession.
+                        if (!readCurrent(epoch, generation)) return;
+                        String next = "";
+                        try { next = readLine(icRef, epoch, generation); } catch (Throwable ignored) { }
+                        final String line = next;
+                        main.post(() -> {
+                            if (!draftActive() || !readCurrent(epoch, generation)) return;
+                            if (icRef != ime.getCurrentInputConnection() || !allowed(ime.getCurrentInputEditorInfo())) return;
+                            update(icRef, line);
+                        });
+                    } finally {
+                        readPending.set(false);
+                    }
                 });
-            });
+            }
         } finally {
             if (draftActive()) main.postDelayed(pollRunnable, 200);
         }
+    }
+
+    /** True while a read belongs to the live draft and no stop/restart/commit superseded it. */
+    private boolean readCurrent(int epoch, int generation) {
+        return readIsCurrent(epoch, generation, readEpoch.get(), revision);
+    }
+
+    static boolean readIsCurrent(int epoch, int generation, int currentEpoch, int currentRevision) {
+        return epoch == currentEpoch && generation == currentRevision;
     }
 
     private boolean draftActive() {
@@ -998,7 +1056,7 @@ public final class TranslateBar implements ServiceConnection {
             if (translation == null || translation.isEmpty() || ic == null || ic != connection
                     || !allowed(ime.getCurrentInputEditorInfo())) return false;
             // Never overwrite text if the user typed something else while translation was running.
-            if (!source.equals(readLine(ic))) return false;
+            if (!source.equals(readLine(ic, readEpoch.get(), revision))) return false;
             ExtractedTextRequest req = new ExtractedTextRequest();
             req.hintMaxChars = 256;
             ExtractedText e = ic.getExtractedText(req, 0);
@@ -1023,6 +1081,10 @@ public final class TranslateBar implements ServiceConnection {
                 connection = ic;
                 source = committed;
                 result = "";
+                // Invalidate queued reads, delayed requests and in-flight replies from before
+                // the commit so the committed text is never replaced or re-translated.
+                readEpoch.incrementAndGet();
+                revision++;
                 original.setText(committed);
                 original.setVisibility(committed.isEmpty() ? View.GONE : View.VISIBLE);
                 preview.setText(translation);

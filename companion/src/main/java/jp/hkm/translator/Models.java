@@ -24,6 +24,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -206,7 +208,17 @@ public final class Models {
                 tag, asset, sha, pre, license, installed);
         }
         if (isActive(sp)) {
-            DownloadInfo dl = query(context, sp.getLong(K_ID, 0L));
+            DownloadInfo dl;
+            try {
+                dl = query(context, sp.getLong(K_ID, 0L));
+            } catch (RuntimeException transientFailure) {
+                // A failed query does not mean the download is gone. Keep the active
+                // state so the periodic job retries without discarding the transfer.
+                State state = PHASE_VERIFYING.equals(phase)
+                    ? State.VERIFYING : State.DOWNLOADING;
+                return new Status(state, -1, 0, size, null, tag, asset, sha, pre, license,
+                    installed);
+            }
             if (dl == null) {
                 return new Status(State.FAILED, -1, 0, size,
                     "ダウンロード情報が見つかりません。再試行してください。", tag, asset, sha, pre,
@@ -264,7 +276,14 @@ public final class Models {
             if (id <= 0L || !isActive(sp)) {
                 return false;
             }
-            DownloadInfo dl = query(app, id);
+            DownloadInfo dl;
+            try {
+                dl = query(app, id);
+            } catch (RuntimeException transientFailure) {
+                // Keep the active download and let the job's poll delay retry. Only an
+                // explicitly missing row is treated as a failure worth discarding.
+                return true;
+            }
             if (dl == null) {
                 fail(app, id, sp, "ダウンロード情報が見つかりません。再試行してください。");
                 return false;
@@ -571,12 +590,15 @@ public final class Models {
     private static DownloadInfo query(Context context, long id) {
         DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
         if (dm == null) {
-            return null;
+            throw new IllegalStateException("DownloadManager が利用できません。");
         }
         Cursor cursor = null;
         try {
             cursor = dm.query(new DownloadManager.Query().setFilterById(id));
-            if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor == null) {
+                throw new IllegalStateException("ダウンロード情報を照会できませんでした。");
+            }
+            if (!cursor.moveToFirst()) {
                 return null;
             }
             int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
@@ -586,11 +608,14 @@ public final class Models {
                 cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
             int reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
             return new DownloadInfo(status, downloaded, total, reason);
-        } catch (RuntimeException e) {
-            return null;
         } finally {
             if (cursor != null) {
-                cursor.close();
+                try {
+                    cursor.close();
+                } catch (RuntimeException ignored) {
+                    // The row was already read; a failed close must not turn it into
+                    // a transient query failure.
+                }
             }
         }
     }
@@ -620,7 +645,7 @@ public final class Models {
     private static Candidate discover() throws Exception {
         JSONArray releases = new JSONArray(getText(API, 4 * 1024 * 1024,
             "application/vnd.github+json"));
-        Candidate prerelease = null;
+        List<ModelCandidateSelector.Release> candidates = new ArrayList<>();
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.optJSONObject(i);
             if (release == null || release.optBoolean("draft", false)) {
@@ -631,28 +656,26 @@ public final class Models {
             if (assets == null) {
                 continue;
             }
-            Candidate candidate = candidate(release, assets, isPrerelease);
-            if (candidate == null) {
+            List<ModelCandidateSelector.Asset> models = modelAssets(assets);
+            if (models.isEmpty()) {
                 continue;
             }
-            if (!isPrerelease) {
-                return candidate;
-            }
-            if (prerelease == null) {
-                prerelease = candidate;
-            }
+            candidates.add(new ModelCandidateSelector.Release(
+                release.optString("tag_name", ""), isPrerelease, licenseUrl(assets), models));
         }
-        if (prerelease == null) {
+        if (candidates.isEmpty()) {
             throw new IOException("対応する .p3q モデルと SHA-256 が公開されているリリースが見つかりません。");
         }
-        return prerelease;
+        ModelCandidateSelector.Selected selected = ModelCandidateSelector.select(candidates,
+            url -> parseChecksum(getText(url, 64 * 1024, "*/*")));
+        ModelCandidateSelector.Asset asset = selected.asset;
+        return new Candidate(selected.release.tag, asset.name, asset.url, selected.checksum,
+            asset.size, selected.release.prerelease, selected.release.licenseUrl);
     }
 
-    private static Candidate candidate(JSONObject release, JSONArray assets, boolean isPrerelease) {
-        JSONObject first = null;
-        String firstSha = null;
-        JSONObject preferred = null;
-        String preferredSha = null;
+    /** Every .p3q asset with a same-named HTTPS .sha256 sidecar, in API order. */
+    private static List<ModelCandidateSelector.Asset> modelAssets(JSONArray assets) {
+        List<ModelCandidateSelector.Asset> models = new ArrayList<>();
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.optJSONObject(i);
             if (asset == null) {
@@ -664,56 +687,36 @@ public final class Models {
             if (!name.endsWith(".p3q") || size <= 0L || !isHttps(modelUrl)) {
                 continue;
             }
-            JSONObject checksum = null;
+            String checksumUrl = "";
             String checksumName = name + ".sha256";
             for (int j = 0; j < assets.length(); j++) {
                 JSONObject other = assets.optJSONObject(j);
                 if (other != null && checksumName.equals(other.optString("name", ""))) {
-                    checksum = other;
+                    checksumUrl = other.optString("browser_download_url", "");
                     break;
                 }
             }
-            String checksumUrl = checksum == null ? "" : checksum.optString("browser_download_url", "");
             if (!isHttps(checksumUrl)) {
                 continue;
             }
-            if (first == null) {
-                first = asset;
-                firstSha = checksumUrl;
+            models.add(new ModelCandidateSelector.Asset(name, modelUrl, size, checksumUrl));
+        }
+        return models;
+    }
+
+    private static String licenseUrl(JSONArray assets) {
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) {
+                continue;
             }
-            String lower = name.toLowerCase(Locale.US);
-            if (lower.contains("full")) {
-                preferred = asset;
-                preferredSha = checksumUrl;
-                break;
+            String lower = asset.optString("name", "").toLowerCase(Locale.US);
+            String url = asset.optString("browser_download_url", "");
+            if (lower.contains("license") && isHttps(url)) {
+                return url;
             }
         }
-        JSONObject model = preferred != null ? preferred : first;
-        String checksumUrl = preferred != null ? preferredSha : firstSha;
-        if (model == null) {
-            return null;
-        }
-        try {
-            String expected = parseChecksum(getText(checksumUrl, 64 * 1024, "*/*"));
-            String license = LICENSE_URL;
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.optJSONObject(i);
-                if (asset == null) {
-                    continue;
-                }
-                String lower = asset.optString("name", "").toLowerCase(Locale.US);
-                String url = asset.optString("browser_download_url", "");
-                if (lower.contains("license") && isHttps(url)) {
-                    license = url;
-                    break;
-                }
-            }
-            return new Candidate(release.optString("tag_name", ""), model.optString("name", ""),
-                model.optString("browser_download_url", ""), expected, model.optLong("size", -1L),
-                isPrerelease, license);
-        } catch (Exception e) {
-            throw new IllegalStateException("SHA-256 情報を取得できませんでした: " + describe(e), e);
-        }
+        return LICENSE_URL;
     }
 
     /** Parses the first token of a {@code sha256sum}-style sidecar. */

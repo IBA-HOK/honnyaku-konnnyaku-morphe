@@ -28,6 +28,8 @@ import java.util.function.BooleanSupplier;
  * <p>{@link #cancel()} is deliberately not synchronized: callers may use it from
  * another thread to interrupt an in-flight translation. The current decode stops at
  * the next generated token and {@link #translate} returns the text produced so far.
+ * A decode that reaches its token budget without ending is not returned as a
+ * truncated translation; it fails with an {@link IOException} instead.
  */
 public final class Engine {
     /**
@@ -39,8 +41,11 @@ public final class Engine {
     /** Inputs at or below this many UTF-16 chars get a bounded generation budget. */
     private static final int SHORT_INPUT_MAX_CHARS = 96;
 
-    /** Upper bound for generated tokens on a short input. */
-    private static final int SHORT_INPUT_MAX_NEW_TOKENS = 96;
+    /** Leave room for translation expansion without raising the cap on tiny drafts. */
+    private static final int MIN_DRAFT_BUDGET = 96;
+
+    /** Native summary marker for a decode stopped by its token budget, not EOS. */
+    private static final String NATIVE_TRUNCATED = "ERROR(TRUNCATED)";
 
     private long handle;
     private String loadedPath;
@@ -91,6 +96,9 @@ public final class Engine {
         if (text == null) {
             throw new IllegalArgumentException("text == null");
         }
+        if (text.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("NUL cannot be represented in the native text API");
+        }
         if (!Languages.isSource(sourceLang)) {
             throw new IllegalArgumentException("unsupported source language: " + sourceLang);
         }
@@ -107,7 +115,7 @@ public final class Engine {
         final String form = Languages.formForTarget(tgtLang);
         // Keep short, interactive inputs from generating or looping indefinitely.
         final int maxNewTokens =
-            textLength <= SHORT_INPUT_MAX_CHARS ? SHORT_INPUT_MAX_NEW_TOKENS : 0;
+            textLength <= SHORT_INPUT_MAX_CHARS ? Math.max(MIN_DRAFT_BUDGET, 4 * textLength) : 0;
         final StringBuilder result = new StringBuilder(textLength + 64);
         final long startGeneration = generation;
         if (isCurrent != null && !isCurrent.getAsBoolean()) {
@@ -144,6 +152,11 @@ public final class Engine {
             );
         }
 
+        if (summary != null && summary.startsWith(NATIVE_TRUNCATED)) {
+            throw new IOException(
+                "microPLaMo translation was truncated at its token budget"
+            );
+        }
         if (summary == null || summary.startsWith("ERROR(")) {
             throw new IOException("microPLaMo translation failed: " + summary);
         }

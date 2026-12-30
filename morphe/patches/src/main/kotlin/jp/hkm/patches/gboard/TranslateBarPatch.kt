@@ -20,9 +20,11 @@ import jp.hkm.patches.shared.Constants.GBOARD_PACKAGE_NAME
 import org.w3c.dom.Element
 
 private const val INPUT_METHOD_SERVICE_TYPE = "Landroid/inputmethodservice/InputMethodService;"
+private const val EDITOR_INFO_TYPE = "Landroid/view/inputmethod/EditorInfo;"
 private const val EXTENSION_CLASS_TYPE = "Ljp/hkm/bridge/TranslateBar;"
 private const val SHOW_REFERENCE = "$EXTENSION_CLASS_TYPE->show($INPUT_METHOD_SERVICE_TYPE)V"
-private const val START_INPUT_REFERENCE = "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE)V"
+private const val START_INPUT_REFERENCE =
+    "$EXTENSION_CLASS_TYPE->onStartInput($INPUT_METHOD_SERVICE_TYPE$EDITOR_INFO_TYPE" + "Z)V"
 private const val HIDE_REFERENCE = "$EXTENSION_CLASS_TYPE->hide($INPUT_METHOD_SERVICE_TYPE)V"
 private const val INSETS_TYPE = "Landroid/inputmethodservice/InputMethodService\$Insets;"
 private const val INSETS_REFERENCE = "$EXTENSION_CLASS_TYPE->onInsets($INPUT_METHOD_SERVICE_TYPE$INSETS_TYPE)V"
@@ -209,8 +211,11 @@ private fun installLifecycleHooks() {
                 "(${hook.parameterTypes.joinToString("")})V disappeared while adding the translate bar hook."
         )
 
-        // Use the range form because p0 can be above v15 in methods with many registers.
-        method.addInstructions(0, "invoke-static/range {p0 .. p0}, ${hook.callReference}")
+        // Use the range form because parameters can be above v15 in methods with many registers.
+        // onStartInputView also passes EditorInfo and restarting so a same-editor restart
+        // preserves the bar/card without prolonging another field's received text.
+        val registers = if (hook.callReference == START_INPUT_REFERENCE) "{p0 .. p2}" else "{p0 .. p0}"
+        method.addInstructions(0, "invoke-static/range $registers, ${hook.callReference}")
     }
     for (owner in insetsOwners) {
         val mutableClass = mutableClassDefBy(owner)

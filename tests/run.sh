@@ -14,3 +14,11 @@ java -ea -cp "$out" jp.hkm.bridge.TranslationTest
 java -ea -cp "$out" jp.hkm.translator.EngineTest
 java -ea -cp "$out" jp.hkm.translator.InferenceThreadsTest
 java -ea -XX:ActiveProcessorCount=2 -cp "$out" jp.hkm.translator.EngineTest
+bash tests/models.sh
+if [[ -n ${ANDROID_HOME:-} ]]; then
+  android="$ANDROID_HOME/platforms/android-35/android.jar"
+  javac -encoding UTF-8 -cp "$android" -d "$out/ime" tests/TranslateBarImeTest.java \
+    companion/src/main/java/{dev/plamo3nano,jp/hkm/translator}/*.java \
+    morphe/extensions/extension/src/main/java/jp/hkm/bridge/*.java
+  java -ea -cp "$out/ime:$android" jp.hkm.bridge.TranslateBarImeTest
+fi
